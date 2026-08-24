@@ -1,0 +1,5 @@
+ipykernel
+numpy
+matplotlib
+zhinst      # Zurich Instruments LabOne API
+pythonnet   # .NET integration for Thorlabs motion control
