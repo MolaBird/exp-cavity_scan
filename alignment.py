@@ -14,16 +14,12 @@ Window = dict[Axis, tuple[float, float]]
 
 @dataclass(frozen=True)
 class AlignmentSettings:
-    """The walk stays within half a coupler size of the start on each axis.
-
-    z is not walked by default, since it can drive the optics into the chip.
-    Add it to `line_axes` once that direction is known to be safe.
-    """
+    """The walk stays within half a coupler size of the start on each axis, z included."""
 
     coupler_size_um: float = 8.0
     raster_axes: tuple[Axis, Axis] = ("x", "y")
     raster_step_um: float = 1.0
-    line_axes: tuple[Axis, ...] = ("x", "y")
+    line_axes: tuple[Axis, ...] = ("x", "y", "z")
     line_points: int = 9
     rounds: int = 3  # the line length halves every round
     average_time_s: float = 0.1

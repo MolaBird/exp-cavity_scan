@@ -14,7 +14,7 @@ from instruments.stage import Position, check_travel
 class VirtualSetup:
     """Truth behind the simulation: one cavity resonance and one optimal position."""
 
-    optimum: Position = Position(12.1, 8.7, 10.0)
+    optimum: Position = Position(12.1, 8.7, 11.5)
     mode_radius_um: float = 3.0
     depth_um: float = 10.0
     resonance_thz: float = 195.0

@@ -42,8 +42,14 @@ class AlignmentTest(unittest.TestCase):
         result = align(stage, lockin)
         xs = [point.position.x for point in result.history]
         self.assertTrue(2 <= min(xs) and max(xs) <= 10)
-        self.assertTrue(all(point.position.z == 10 for point in result.history))
+        zs = [point.position.z for point in result.history]
+        self.assertTrue(6 <= min(zs) < 10 < max(zs) <= 14)
         self.assertIn("x", result.edge_axes)
+
+    def test_axis_left_out_does_not_move(self) -> None:
+        stage, lockin, *_ = simulated_instruments(fast_setup())
+        result = align(stage, lockin, AlignmentSettings(line_axes=("x", "y")))
+        self.assertTrue(all(point.position.z == 10 for point in result.history))
 
     def test_interrupt_returns_to_best(self) -> None:
         stage, lockin, *_ = simulated_instruments(fast_setup())
