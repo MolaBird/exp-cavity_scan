@@ -1,0 +1,80 @@
+"""Camera: Thorlabs CS165MU (Zelux, monochrome)."""
+
+import os
+from typing import Any, Protocol
+
+import numpy as np
+
+THORCAM_DIR = r"C:\Program Files\Thorlabs\Scientific Imaging\ThorCam"
+
+
+class Camera(Protocol):
+    def snapshot(self) -> np.ndarray:
+        """Take one new image, shape (height, width)."""
+    def describe(self) -> dict[str, Any]: ...
+    def close(self) -> None: ...
+
+
+class ThorCamera:
+    """Software-triggered camera, so each snapshot is a fresh frame."""
+
+    def __init__(
+        self,
+        serial: str | None = None,
+        *,
+        exposure_ms: float = 10.0,
+        gain_db: float = 0.0,
+        dll_dir: str = THORCAM_DIR,
+    ) -> None:
+        if not os.path.isdir(dll_dir):
+            raise ImportError(f"ThorCam not found in {dll_dir}")
+        os.add_dll_directory(dll_dir)
+        if dll_dir not in os.environ["PATH"]:
+            os.environ["PATH"] = dll_dir + os.pathsep + os.environ["PATH"]
+        from thorlabs_tsi_sdk.tl_camera import TLCameraSDK
+
+        self._camera: Any = None
+        self._sdk = TLCameraSDK()
+        try:
+            found = list(self._sdk.discover_available_cameras())
+            if not found or (serial is not None and serial not in found):
+                raise ConnectionError(f"Cannot open camera {serial or '(any)'}; found {found}")
+            self.serial = serial or found[0]
+            self._camera = self._sdk.open_camera(self.serial)
+            self._camera.frames_per_trigger_zero_for_unlimited = 1
+            self.exposure_ms = exposure_ms
+            if self._camera.gain_range.max > 0:
+                self._camera.gain = self._camera.convert_decibels_to_gain(gain_db)
+            self._camera.arm(2)
+        except Exception:
+            self.close()
+            raise
+
+    @property
+    def exposure_ms(self) -> float:
+        return self._camera.exposure_time_us / 1000
+
+    @exposure_ms.setter
+    def exposure_ms(self, value: float) -> None:
+        self._camera.exposure_time_us = round(value * 1000)
+        self._camera.image_poll_timeout_ms = round(value) + 1000
+
+    def snapshot(self) -> np.ndarray:
+        self._camera.issue_software_trigger()
+        frame = self._camera.get_pending_frame_or_null()
+        if frame is None:
+            raise TimeoutError("No frame received from the camera")
+        return np.copy(frame.image_buffer)  # the SDK reuses its buffer
+
+    def describe(self) -> dict[str, Any]:
+        return {"model": "CS165MU", "id": self.serial, "simulated": False}
+
+    def close(self) -> None:
+        if self._camera is not None:
+            if self._camera.is_armed:
+                self._camera.disarm()
+            self._camera.dispose()
+            self._camera = None
+        if self._sdk is not None:
+            self._sdk.dispose()
+            self._sdk = None

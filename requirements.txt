@@ -1,5 +1,7 @@
 ipykernel
+ipython
 numpy
 matplotlib
 zhinst      # Zurich Instruments LabOne API
 pythonnet   # .NET integration for Thorlabs motion control
+# thorlabs_tsi_sdk (camera) is not on PyPI: see README.md
