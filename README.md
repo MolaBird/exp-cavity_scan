@@ -22,6 +22,7 @@ with simulated instruments; set `SIMULATE = False` in the Connect cell to use th
 | `instruments/lockin.py` | MFLI |
 | `instruments/camera.py` | CS165MU |
 | `instruments/laser.py` | Interface for the tunable laser, which still needs a driver |
+| `instruments/discovery.py` | Lists connected devices and serial numbers |
 | `instruments/simulated.py` | Simulated version of every instrument |
 | `alignment.py` | Signal optimization |
 | `scan.py` | Cavity scan |

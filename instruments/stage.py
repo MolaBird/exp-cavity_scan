@@ -1,12 +1,15 @@
 """Piezo stage: Thorlabs BPC303 controller + MAX311D closed-loop stage."""
 
+import ctypes
 import sys
 import time
+import winreg
 from types import SimpleNamespace
 from typing import Any, Literal, NamedTuple, Protocol
 
 KINESIS_DIR = r"C:\Program Files\Thorlabs\Kinesis"
 BPC303_PREFIX = "71"  # first digits of every BPC303 serial number
+THORLABS_USB_ID = r"USB\VID_0403&PID_FAF0"  # shared by all Thorlabs motion controllers
 POLL_INTERVAL_S = 0.05
 
 Axis = Literal["x", "y", "z"]
@@ -120,18 +123,51 @@ class PiezoStage:
         self.move_to(held)
 
 
+def find_stages() -> dict[str, str]:
+    """Map the serial number of every Thorlabs motion controller to a description.
+
+    Kinesis only lists free controllers, so the serial numbers come from Windows.
+    """
+    serials = _usb_serials()
+    free = _kinesis_serials(_load_kinesis(KINESIS_DIR)) if serials else []
+    return {
+        serial: ("BPC30x piezo controller" if serial.startswith(BPC303_PREFIX) else "other model")
+        + (", available" if serial in free else ", already open in a notebook or program")
+        for serial in serials
+    }
+
+
+def _usb_serials() -> list[str]:
+    """Serial numbers of the Thorlabs motion controllers that are plugged in now."""
+    try:
+        path = rf"SYSTEM\CurrentControlSet\Enum\{THORLABS_USB_ID}"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+            known = [winreg.EnumKey(key, i) for i in range(winreg.QueryInfoKey(key)[0])]
+    except FileNotFoundError:  # none was ever plugged in
+        return []
+    locate = ctypes.windll.cfgmgr32.CM_Locate_DevNodeW  # returns 0 for present devices
+    node = ctypes.c_ulong()
+    return [s for s in known if locate(ctypes.byref(node), rf"{THORLABS_USB_ID}\{s}", 0) == 0]
+
+
 def _to_float(value: Any) -> float:
     return float(str(value))  # System.Decimal has no direct float conversion
 
 
-def _select_serial(api: SimpleNamespace, serial: str | None) -> str:
+def _kinesis_serials(api: SimpleNamespace) -> list[str]:
     api.DeviceManagerCLI.BuildDeviceList()
-    found = [str(s) for s in api.DeviceManagerCLI.GetDeviceList()]
-    found = [s for s in found if s.startswith(BPC303_PREFIX)]
+    return [str(serial) for serial in api.DeviceManagerCLI.GetDeviceList()]
+
+
+def _select_serial(api: SimpleNamespace, serial: str | None) -> str:
+    found = [s for s in _kinesis_serials(api) if s.startswith(BPC303_PREFIX)]
     if serial is None and len(found) == 1:
         return found[0]
     if serial not in found:
-        raise ConnectionError(f"Cannot select BPC303 {serial or '(no serial given)'}; found {found}")
+        raise ConnectionError(
+            f"Cannot select BPC303 {serial or '(no serial given)'}; available: {found}. "
+            "list_devices() also shows controllers that are already open."
+        )
     return serial
 
 

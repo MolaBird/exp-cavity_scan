@@ -26,15 +26,8 @@ class ThorCamera:
         gain_db: float = 0.0,
         dll_dir: str = THORCAM_DIR,
     ) -> None:
-        if not os.path.isdir(dll_dir):
-            raise ImportError(f"ThorCam not found in {dll_dir}")
-        os.add_dll_directory(dll_dir)
-        if dll_dir not in os.environ["PATH"]:
-            os.environ["PATH"] = dll_dir + os.pathsep + os.environ["PATH"]
-        from thorlabs_tsi_sdk.tl_camera import TLCameraSDK
-
         self._camera: Any = None
-        self._sdk = TLCameraSDK()
+        self._sdk = _open_sdk(dll_dir)
         try:
             found = list(self._sdk.discover_available_cameras())
             if not found or (serial is not None and serial not in found):
@@ -78,3 +71,30 @@ class ThorCamera:
         if self._sdk is not None:
             self._sdk.dispose()
             self._sdk = None
+
+
+def find_cameras() -> dict[str, str]:
+    """Map the serial number of every camera to a description, opening each one briefly."""
+    with _open_sdk(THORCAM_DIR) as sdk:
+        return {serial: _camera_info(sdk, serial) for serial in sdk.discover_available_cameras()}
+
+
+def _camera_info(sdk: Any, serial: str) -> str:
+    try:
+        with sdk.open_camera(serial) as camera:
+            width, height = camera.sensor_width_pixels, camera.sensor_height_pixels
+            return f"{camera.model}, {width} x {height} pixels, available"
+    except Exception:
+        return "already open in a notebook or program"
+
+
+def _open_sdk(dll_dir: str) -> Any:
+    """Only one SDK can be open at a time in a process."""
+    if not os.path.isdir(dll_dir):
+        raise ImportError(f"ThorCam not found in {dll_dir}")
+    os.add_dll_directory(dll_dir)
+    if dll_dir not in os.environ["PATH"]:
+        os.environ["PATH"] = dll_dir + os.pathsep + os.environ["PATH"]
+    from thorlabs_tsi_sdk.tl_camera import TLCameraSDK
+
+    return TLCameraSDK()

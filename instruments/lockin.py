@@ -72,6 +72,21 @@ class LockIn(Protocol):
     def close(self) -> None: ...
 
 
+def find_lockins() -> dict[str, str]:
+    """Map the ID of every Zurich Instruments device on USB or the network to a description."""
+    from zhinst.core import ziDiscovery
+
+    discovery = ziDiscovery()
+    found = {}
+    for device_id in discovery.findAll():
+        info = discovery.get(device_id)
+        state = "available" if info["available"] else f"in use by {info['owner'] or 'a server'}"
+        found[info["deviceid"].lower()] = (
+            f"{info['devicetype']}, {state}, address {info['serveraddress']}"
+        )
+    return found
+
+
 def average_samples(
     x: np.ndarray, y: np.ndarray, reference_hz: np.ndarray, *, overload: bool
 ) -> Reading:
@@ -94,7 +109,9 @@ class MFLI:
         self.device_id = device_id.lower()
         self._session = Session(host, port)
         try:
-            self._device = self._session.connect_device(self.device_id)
+            # Automatic selection picks PCIe, which only the embedded server can use
+            interface = "1GbE" if host in ("localhost", "127.0.0.1") else None
+            self._device = self._session.connect_device(self.device_id, interface=interface)
         except (KeyError, RuntimeError) as error:
             raise ConnectionError(
                 f"{self.device_id} is not available from the data server at {host}. If it is in "
