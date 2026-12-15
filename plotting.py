@@ -1,13 +1,15 @@
-"""Live plots for the notebook. They work with the default inline backend."""
+"""Live plots for the notebook. They work with any matplotlib backend."""
 
+import io
 import time
 from collections import deque
 from pathlib import Path
 
-import matplotlib.pyplot as plt
+import matplotlib
 import numpy as np
-from IPython.display import display
+from IPython.display import Image, display
 from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.figure import Figure
 from matplotlib.ticker import EngFormatter
 
 from alignment import AlignmentPoint, AlignmentSettings
@@ -38,15 +40,12 @@ class LiveFigure:
     """Figure that redraws in place, at most once per `interval_s`."""
 
     def __init__(self, columns: int = 1, *, interval_s: float = 0.3, width: float = 8) -> None:
-        with plt.rc_context(STYLE):
-            self.figure, axes = plt.subplots(
-                1, columns, figsize=(width, 4), squeeze=False, layout="constrained"
-            )
-        self.axes = list(axes[0])
-        plt.close(self.figure)  # otherwise the cell shows a second, static copy
+        with matplotlib.rc_context(STYLE):
+            self.figure = Figure(figsize=(width, 4), layout="constrained")
+            self.axes = list(self.figure.subplots(1, columns, squeeze=False)[0])
         self._interval_s = interval_s
         self._last_draw = 0.0
-        self._handle = display(self.figure, display_id=True)
+        self._handle = display(self._render(), display_id=True)
 
     def redraw(self, *, force: bool = False) -> None:
         if not force and time.monotonic() - self._last_draw < self._interval_s:
@@ -55,8 +54,13 @@ class LiveFigure:
             axes.relim()
             axes.autoscale_view()
         if self._handle is not None:
-            self._handle.update(self.figure)
+            self._handle.update(self._render())
         self._last_draw = time.monotonic()
+
+    def _render(self) -> Image:
+        buffer = io.BytesIO()
+        self.figure.savefig(buffer, format="png", dpi=100)
+        return Image(buffer.getvalue())
 
     def save(self, path: str | Path) -> None:
         self.redraw(force=True)
