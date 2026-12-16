@@ -28,6 +28,7 @@ with simulated instruments; set `SIMULATE = False` in the Connect cell to use th
 | `scan.py` | Cavity scan |
 | `storage.py` | File names, saving and loading |
 | `plotting.py` | Live plots |
+| `analysis/` | Analysis of measured scans, with its own README |
 | `tests/` | Hardware-free tests: `python -m unittest` |
 
 ## Data
