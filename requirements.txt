@@ -1,5 +1,6 @@
 ipykernel
 ipython
+ipywidgets
 numpy
 matplotlib
 zhinst      # Zurich Instruments LabOne API
