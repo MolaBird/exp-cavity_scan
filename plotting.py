@@ -6,20 +6,18 @@ from collections import deque
 from pathlib import Path
 
 import matplotlib
-import numpy as np
 from IPython.display import Image, display
-from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
-from matplotlib.ticker import EngFormatter
+from matplotlib.ticker import EngFormatter, MaxNLocator
 
 from alignment import AlignmentPoint, AlignmentSettings
 from instruments.camera import Camera
 from instruments.lockin import LockIn
 from scan import ScanPoint, ScanSettings
 
-BLUE, ORANGE = "#257de0", "#f47230"
+BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
-BLUES = LinearSegmentedColormap.from_list("blues", ["#cce3fd", "#6aabf1", "#257de0", "#0e3d7e"])
+AXIS_COLORS = {"x": BLUE, "y": ORANGE, "z": AQUA}
 STYLE = {
     "figure.facecolor": "white",
     "axes.edgecolor": MUTED,
@@ -68,26 +66,26 @@ class LiveFigure:
 
 
 class AlignmentPlot(LiveFigure):
-    """Left: signal map of the raster plane. Right: signal at every step."""
+    """Left: signal along each axis. Right: signal at every step."""
 
     def __init__(self, settings: AlignmentSettings, lockin: LockIn) -> None:
         super().__init__(2, width=10)
-        self._plane = settings.raster_axes
         self._points: list[AlignmentPoint] = []
-        map_axes, trace_axes = self.axes
-        self._map = map_axes.scatter([], [], c=[], cmap=BLUES, s=45, edgecolors="white")
-        self._best = map_axes.plot(
-            [], [], "o", color=ORANGE, fillstyle="none", markersize=16, markeredgewidth=2
-        )[0]
-        map_axes.set(
-            xlabel=f"{self._plane[0]} (µm)", ylabel=f"{self._plane[1]} (µm)", aspect="equal"
-        )
-        map_axes.set_title("Signal map, best circled" + _simulated_label(lockin))
-        formatter = EngFormatter(lockin.settings.unit)
-        self.figure.colorbar(self._map, ax=map_axes, format=formatter, label="R (rms)")
-        self._trace = trace_axes.plot([], [], color=BLUE)[0]
+        axis_axes, trace_axes = self.axes
+        self._lines = {
+            axis: axis_axes.plot(
+                [], [], "o", color=AXIS_COLORS[axis], markersize=8, markeredgecolor="white", label=axis
+            )[0]
+            for axis in settings.axes
+        }
+        axis_axes.set(xlabel="Offset from the start (µm)", ylabel="R (rms)")
+        axis_axes.set_title("Signal along each axis" + _simulated_label(lockin))
+        axis_axes.legend(loc="lower left")
+        self._trace = trace_axes.plot([], [], color=BLUE, marker=".", markersize=8)[0]
         trace_axes.set(xlabel="Step", ylabel="R (rms)", title="Signal during the walk")
-        trace_axes.yaxis.set_major_formatter(formatter)
+        trace_axes.xaxis.set_major_locator(MaxNLocator(integer=True))
+        for axes in self.axes:
+            axes.yaxis.set_major_formatter(EngFormatter(lockin.settings.unit))
 
     def update(self, point: AlignmentPoint) -> None:
         self._points.append(point)
@@ -95,16 +93,13 @@ class AlignmentPlot(LiveFigure):
 
     def redraw(self, *, force: bool = False) -> None:
         if self._points:
-            signal = np.array([point.reading.r for point in self._points])
-            plane = np.array(
-                [[getattr(p.position, axis) for axis in self._plane] for p in self._points]
-            )
-            self._map.set_offsets(plane)
-            self._map.set_array(signal)
-            self._map.set_clim(signal.min(), signal.max())
-            self._best.set_data(*plane[[signal.argmax()]].T)
-            self._trace.set_data(np.arange(len(signal)), signal)
-            self.axes[0].update_datalim(plane)
+            start = self._points[0].position
+            for axis, line in self._lines.items():
+                walked = [p for p in self._points if p.axis == axis]
+                offsets = [getattr(p.position, axis) - getattr(start, axis) for p in walked]
+                line.set_data(offsets, [p.reading.r for p in walked])
+            signal = [point.reading.r for point in self._points]
+            self._trace.set_data(range(len(signal)), signal)
         super().redraw(force=force)
 
 

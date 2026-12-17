@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from alignment import AlignmentSettings, align, peak_position
+from alignment import AlignmentSettings, align
 from instruments.lockin import SETTLING_99, LockInSettings
 from instruments.simulated import VirtualSetup, simulated_instruments
 from instruments.stage import Position, center
@@ -33,22 +33,32 @@ class AlignmentTest(unittest.TestCase):
             setup = fast_setup(position=Position(x, y, 10))
             stage, lockin, *_ = simulated_instruments(setup)
             result = align(stage, lockin)
-            self.assertLess(math.dist(stage.position, setup.optimum), 0.3, (x, y))
+            reached = setup.signal()
+            setup.position = setup.optimum
+            self.assertGreater(reached / setup.signal(), 0.97, (x, y))
+            self.assertLess(len(result.history), 50)
             self.assertEqual(result.edge_axes, ())
 
-    def test_stays_in_window_and_reports_edge(self) -> None:
-        setup = fast_setup(position=Position(6, 8.7, 10))
+    def test_wrong_direction_costs_one_point(self) -> None:
+        setup = fast_setup(position=Position(10, 8.7, 11.5), optimum=Position(8.5, 8.7, 11.5))
         stage, lockin, *_ = simulated_instruments(setup)
-        result = align(stage, lockin)
+        settings = AlignmentSettings(axes=("x",), steps_um=(0.5,))
+        xs = [point.position.x for point in align(stage, lockin, settings).history]
+        self.assertEqual(xs[:6], [10, 10.5, 9.5, 9, 8.5, 8])
+
+    def test_stays_in_window_and_reports_edge(self) -> None:
+        setup = fast_setup(position=Position(8, 8.7, 10))
+        stage, lockin, *_ = simulated_instruments(setup)
+        result = align(stage, lockin, AlignmentSettings(coupler_size_um=4))
         xs = [point.position.x for point in result.history]
-        self.assertTrue(2 <= min(xs) and max(xs) <= 10)
+        self.assertTrue(6 <= min(xs) and max(xs) == 10)
         zs = [point.position.z for point in result.history]
-        self.assertTrue(6 <= min(zs) < 10 < max(zs) <= 14)
+        self.assertTrue(8 <= min(zs) <= 10 < max(zs) <= 12)
         self.assertIn("x", result.edge_axes)
 
     def test_axis_left_out_does_not_move(self) -> None:
         stage, lockin, *_ = simulated_instruments(fast_setup())
-        result = align(stage, lockin, AlignmentSettings(line_axes=("x", "y")))
+        result = align(stage, lockin, AlignmentSettings(axes=("x", "y")))
         self.assertTrue(all(point.position.z == 10 for point in result.history))
 
     def test_interrupt_returns_to_best(self) -> None:
@@ -57,16 +67,11 @@ class AlignmentTest(unittest.TestCase):
 
         def stop(point) -> None:
             seen.append(point)
-            if len(seen) == 60:
+            if len(seen) == 8:
                 raise KeyboardInterrupt
 
         align(stage, lockin, on_point=stop)
         self.assertEqual(stage.position, max(seen, key=lambda p: p.reading.r).position)
-
-    def test_peak_position(self) -> None:
-        x = np.linspace(-2, 2, 9)
-        self.assertAlmostEqual(peak_position(x, np.exp(-((x - 0.3) ** 2) / 4)), 0.3, delta=0.05)
-        self.assertEqual(peak_position(x, x), 2)
 
     def test_stage_limits(self) -> None:
         stage, *_ = simulated_instruments(fast_setup())

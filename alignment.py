@@ -1,7 +1,7 @@
-"""Signal optimization: raster over the grating coupler, then refine with line scans."""
+"""Signal optimization: climb one axis at a time until no axis improves the signal."""
 
 import itertools
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -17,24 +17,23 @@ class AlignmentSettings:
     """The walk stays within half a coupler size of the start on each axis, z included."""
 
     coupler_size_um: float = 8.0
-    raster_axes: tuple[Axis, Axis] = ("x", "y")
-    raster_step_um: float = 1.0
-    line_axes: tuple[Axis, ...] = ("x", "y", "z")
-    line_points: int = 9
-    rounds: int = 3  # the line length halves every round
+    axes: tuple[Axis, ...] = ("x", "y", "z")  # in the order they are optimized
+    steps_um: tuple[float, ...] = (0.5, 0.25)  # the next step is used once no axis improves
+    min_gain: float = 0.01  # relative; an axis that gains less counts as not improved
     average_time_s: float = 0.1
 
     def __post_init__(self) -> None:
-        if self.coupler_size_um <= 0 or self.raster_step_um <= 0 or self.average_time_s <= 0:
-            raise ValueError("Sizes, steps and times must be positive")
-        if self.line_points < 3:
-            raise ValueError("line_points must be at least 3")
+        if not self.axes or not self.steps_um:
+            raise ValueError("Give at least one axis and one step")
+        if min(self.coupler_size_um, *self.steps_um, self.min_gain, self.average_time_s) <= 0:
+            raise ValueError("Sizes, steps, times and min_gain must be positive")
 
 
 @dataclass(frozen=True)
 class AlignmentPoint:
     position: Position
     reading: Reading
+    axis: Axis | None = None  # the axis being optimized
 
 
 @dataclass(frozen=True)
@@ -48,7 +47,8 @@ class AlignmentResult:
         start, end = self.initial, self.final
         text = (
             f"R: {start.reading.r:.4g} -> {end.reading.r:.4g} at "
-            f"x, y, z = {', '.join(f'{p:.2f}' for p in end.position)} um"
+            f"x, y, z = {', '.join(f'{p:.2f}' for p in end.position)} um "
+            f"({len(self.history)} points)"
         )
         if self.edge_axes:
             text += f"\nOptimum at the window edge in {', '.join(self.edge_axes)}: run again"
@@ -67,69 +67,62 @@ def align(
     """
     history: list[AlignmentPoint] = []
 
-    def measure(position: Position) -> AlignmentPoint:
+    def measure(position: Position, axis: Axis | None = None) -> AlignmentPoint:
         stage.move_to(position)
-        point = AlignmentPoint(position, lockin.read(settings.average_time_s, settle=True))
+        reading = lockin.read(settings.average_time_s, settle=True)
+        point = AlignmentPoint(position, reading, axis)
         history.append(point)
         on_point(point)
         return point
 
-    def best() -> AlignmentPoint:
-        return max(history, key=lambda point: point.reading.r)
-
     start = stage.position
     window = _walk_window(start, stage.travel, settings)
-    initial = measure(_clip(start, window))
+    initial = best = measure(_clip(start, window))
+
+    def climb(axis: Axis, step: float) -> None:
+        """Step away from the best position while R rises; try the other way if it never does."""
+        nonlocal best
+        center = best
+        for signed_step in (step, -step):
+            for count in itertools.count(1):
+                value = getattr(center.position, axis) + count * signed_step
+                if not window[axis][0] <= value <= window[axis][1]:
+                    break
+                point = measure(center.position._replace(**{axis: value}), axis)
+                if point.reading.r <= best.reading.r:
+                    break
+                best = point
+            if best is not center:
+                return
+
     try:
-        for position in _raster(initial.position, window, settings):
-            measure(position)
-        for round_index in range(settings.rounds):
-            half_length = settings.coupler_size_um / 4 / 2**round_index
-            for axis in settings.line_axes:
-                center = best().position
-                low, high = window[axis]
-                values = np.linspace(
-                    max(low, getattr(center, axis) - half_length),
-                    min(high, getattr(center, axis) + half_length),
-                    settings.line_points,
-                )
-                line = [measure(center._replace(**{axis: float(v)})) for v in values]
-                peak = peak_position(values, [point.reading.r for point in line])
-                measure(center._replace(**{axis: peak}))
+        for step in settings.steps_um:
+            settled = 0  # axes in a row that are at their optimum
+            for axis in itertools.cycle(settings.axes):
+                before = best.reading.r
+                climb(axis, step)
+                improved = best.reading.r > before * (1 + settings.min_gain)
+                settled = 1 if improved else settled + 1
+                if settled >= len(settings.axes):
+                    break
     except KeyboardInterrupt:
         print("Alignment interrupted: returning to the best position")
+        best = max(history, key=lambda point: point.reading.r)
 
-    target = best().position
-    stage.move_to(target)
-    final = AlignmentPoint(target, lockin.read(settings.average_time_s, settle=True))
-    return AlignmentResult(initial, final, history, _edge_axes(target, window, settings))
-
-
-def peak_position(positions: Sequence[float], signal: Sequence[float]) -> float:
-    """Vertex of a parabola through the upper half of a line scan.
-
-    Falls back to the highest point if the data has no maximum inside the line.
-    """
-    x, y = np.asarray(positions, float), np.asarray(signal, float)
-    highest = float(x[np.argmax(y)])
-    upper = y >= (y.min() + y.max()) / 2
-    if np.count_nonzero(upper) < 3:
-        return highest
-    a, b, _ = np.polyfit(x[upper] - highest, y[upper], 2)
-    if a >= 0:
-        return highest
-    return float(np.clip(highest - b / (2 * a), x.min(), x.max()))
+    stage.move_to(best.position)
+    final = AlignmentPoint(best.position, lockin.read(settings.average_time_s, settle=True))
+    edge_axes = _edge_axes(best.position, window, min(settings.steps_um))
+    return AlignmentResult(initial, final, history, edge_axes)
 
 
 def _walk_window(start: Position, travel: Position, settings: AlignmentSettings) -> Window:
     half = settings.coupler_size_um / 2
-    axes = dict.fromkeys((*settings.raster_axes, *settings.line_axes))
     return {
         axis: (
             max(0.0, getattr(start, axis) - half),
             min(getattr(travel, axis), getattr(start, axis) + half),
         )
-        for axis in axes
+        for axis in settings.axes
     }
 
 
@@ -138,27 +131,10 @@ def _clip(position: Position, window: Window) -> Position:
     return position._replace(**clipped)
 
 
-def _raster(
-    center: Position, window: Window, settings: AlignmentSettings
-) -> Iterator[Position]:
-    """Serpentine grid, which avoids long return moves."""
-    fast, slow = settings.raster_axes
-    grids = [_grid(*window[axis], settings.raster_step_um) for axis in (fast, slow)]
-    for slow_value, direction in zip(grids[1], itertools.cycle((1, -1))):
-        for fast_value in grids[0][::direction]:
-            yield center._replace(**{fast: float(fast_value), slow: float(slow_value)})
-
-
-def _grid(low: float, high: float, step: float) -> np.ndarray:
-    return np.linspace(low, high, max(2, round((high - low) / step) + 1))
-
-
-def _edge_axes(
-    position: Position, window: Window, settings: AlignmentSettings
-) -> tuple[Axis, ...]:
-    margin = settings.coupler_size_um / 100
+def _edge_axes(position: Position, window: Window, step: float) -> tuple[Axis, ...]:
+    """Axes on which the next step would leave the window."""
     return tuple(
         axis
         for axis, (low, high) in window.items()
-        if min(getattr(position, axis) - low, high - getattr(position, axis)) < margin
+        if min(getattr(position, axis) - low, high - getattr(position, axis)) < step
     )
