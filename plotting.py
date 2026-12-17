@@ -20,16 +20,16 @@ INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 AXIS_COLORS = {"x": BLUE, "y": ORANGE, "z": AQUA}
 STYLE = {
     "figure.facecolor": "white",
-    "axes.edgecolor": MUTED,
+    "axes.edgecolor": INK,
     "axes.labelcolor": INK,
     "axes.titlesize": 11,
-    "axes.spines.top": False,
-    "axes.spines.right": False,
+    # "axes.spines.top": False,
+    # "axes.spines.right": False,
     "axes.grid": True,
     "axes.axisbelow": True,
     "grid.color": GRID,
-    "xtick.color": MUTED,
-    "ytick.color": MUTED,
+    "xtick.color": INK,
+    "ytick.color": INK,
     "lines.linewidth": 2,
 }
 
