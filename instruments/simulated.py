@@ -58,6 +58,9 @@ class SimulatedStage(_SimulatedDevice):
         check_travel(target, self.travel)
         self._setup.position = Position(*(float(value) for value in target))
 
+    def close(self) -> None:
+        self._setup.position = Position(0.0, 0.0, 0.0)  # the real stage zeroes its voltages
+
 
 class SimulatedLaser(_SimulatedDevice):
     frequency_range_thz = (190.0, 200.0)

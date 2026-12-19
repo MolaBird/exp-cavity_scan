@@ -5,13 +5,14 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
 from alignment import AlignmentSettings, align
 from instruments.lockin import SETTLING_99, LockInSettings
 from instruments.simulated import VirtualSetup, simulated_instruments
-from instruments.stage import Position, center
+from instruments.stage import RAMP_STEP_V, PiezoStage, Position, center
 from scan import ScanSettings, run_scan
 from storage import load_scan
 
@@ -25,6 +26,57 @@ class LockInSettingsTest(unittest.TestCase):
         for order, t in enumerate(SETTLING_99, start=1):
             remaining = math.exp(-t) * sum(t**k / math.factorial(k) for k in range(order))
             self.assertAlmostEqual(remaining, 0.01, delta=2e-4)
+
+
+class FakeChannel:
+    """Records the commands that a BPC303 channel receives."""
+
+    def __init__(self, volts: float) -> None:
+        self.volts, self.log = volts, []
+
+    def GetOutputVoltage(self) -> float:
+        return self.volts
+
+    def SetOutputVoltage(self, volts: float) -> None:
+        self.volts = volts
+        self.log.append(volts)
+
+    def SetPositionControlMode(self, mode: str) -> None:
+        self.log.append(mode)
+
+    def DisableDevice(self) -> None:
+        self.log.append("off")
+
+    def StopPolling(self) -> None:
+        pass
+
+
+def fake_stage(*volts: float) -> PiezoStage:
+    stage = object.__new__(PiezoStage)
+    stage._api = SimpleNamespace(Decimal=float, OpenLoop="open loop")
+    stage._channels = [FakeChannel(v) for v in volts]
+    stage._device = SimpleNamespace(Disconnect=lambda _: None)
+    return stage
+
+
+class StageCloseTest(unittest.TestCase):
+    def test_close_ramps_voltages_to_zero(self) -> None:
+        stage = fake_stage(73.0, 0.0, 30.0)
+        channels = stage._channels
+        stage.close()
+        for channel, start in zip(channels, (73.0, 0.0, 30.0)):
+            self.assertEqual(channel.log[0], "open loop")
+            self.assertEqual(channel.log[-2:], [0.0, "off"])
+            ramp = [start, *channel.log[1:-1]]
+            self.assertTrue(all(0 <= a - b <= RAMP_STEP_V + 1e-9 for a, b in zip(ramp, ramp[1:])))
+        self.assertEqual((stage._channels, stage._device), ([], None))
+
+    def test_close_disconnects_even_if_zeroing_fails(self) -> None:
+        stage = fake_stage(50.0)
+        stage._channels[0].SetOutputVoltage = lambda _: None  # the voltage stays at 50 V
+        with self.assertRaises(RuntimeError):
+            stage.close()
+        self.assertEqual((stage._channels, stage._device), ([], None))
 
 
 class AlignmentTest(unittest.TestCase):
@@ -79,6 +131,8 @@ class AlignmentTest(unittest.TestCase):
         self.assertEqual(stage.position, Position(10, 10, 10))
         with self.assertRaises(ValueError):
             stage.move_to(Position(21, 0, 0))
+        stage.close()
+        self.assertEqual(stage.position, Position(0, 0, 0))
 
 
 class ScanTest(unittest.TestCase):

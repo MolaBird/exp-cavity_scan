@@ -1,6 +1,7 @@
 """Piezo stage: Thorlabs BPC303 controller + MAX311D closed-loop stage."""
 
 import ctypes
+import math
 import sys
 import time
 import winreg
@@ -11,6 +12,8 @@ KINESIS_DIR = r"C:\Program Files\Thorlabs\Kinesis"
 BPC303_PREFIX = "71"  # first digits of every BPC303 serial number
 THORLABS_USB_ID = r"USB\VID_0403&PID_FAF0"  # shared by all Thorlabs motion controllers
 POLL_INTERVAL_S = 0.05
+RAMP_STEP_V = 5.0  # largest voltage step when ramping down on close
+ZERO_TOLERANCE_V = 0.5
 
 Axis = Literal["x", "y", "z"]
 
@@ -48,8 +51,8 @@ def center(stage: Stage) -> None:
 class PiezoStage:
     """BPC303 in closed loop, with channels 1, 2, 3 mapped to x, y, z.
 
-    Opening holds the current position. Closing leaves the channels enabled,
-    so the alignment survives a disconnect.
+    Opening holds the current position. Closing ramps the voltages to zero and
+    switches the channels off, so the stage retracts and the alignment is lost.
     """
 
     def __init__(
@@ -97,12 +100,37 @@ class PiezoStage:
         return {"model": "BPC303 + MAX311D", "id": self.serial, "simulated": False}
 
     def close(self) -> None:
+        try:
+            self._zero_voltages()
+        finally:
+            for channel in self._channels:
+                channel.StopPolling()
+            self._channels = []
+            if self._device is not None:
+                self._device.Disconnect(True)
+                self._device = None
+
+    def _zero_voltages(self) -> None:
+        """Ramp down in open loop, then remove power from the actuators.
+
+        Not SetZero: that also redefines the zero of the position sensor.
+        """
+        if not self._channels:
+            return
+        start = [_to_float(c.GetOutputVoltage()) for c in self._channels]
         for channel in self._channels:
-            channel.StopPolling()
-        self._channels = []
-        if self._device is not None:
-            self._device.Disconnect(True)
-            self._device = None
+            channel.SetPositionControlMode(self._api.OpenLoop)
+        steps = max(1, math.ceil(max(abs(v) for v in start) / RAMP_STEP_V))
+        for step in reversed(range(steps)):
+            for channel, volts in zip(self._channels, start):
+                channel.SetOutputVoltage(self._api.Decimal(volts * step / steps))
+            time.sleep(POLL_INTERVAL_S)
+        time.sleep(2 * POLL_INTERVAL_S)  # let the polled voltage refresh
+        left = [_to_float(c.GetOutputVoltage()) for c in self._channels]
+        for channel in self._channels:
+            channel.DisableDevice()
+        if max(abs(v) for v in left) > ZERO_TOLERANCE_V:
+            raise RuntimeError(f"Piezo voltages were {left} V before the channels were switched off")
 
     def _open_channel(self, number: int) -> Any:
         channel = self._device.GetChannel(number)
@@ -192,4 +220,5 @@ def _load_kinesis(kinesis_dir: str) -> SimpleNamespace:
         BenchtopPiezo=BenchtopPiezo,
         DeviceManagerCLI=DeviceManagerCLI,
         CloseLoop=Piezo.PiezoControlModeTypes.CloseLoop,
+        OpenLoop=Piezo.PiezoControlModeTypes.OpenLoop,
     )

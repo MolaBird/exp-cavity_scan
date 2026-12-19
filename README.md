@@ -7,7 +7,7 @@ with simulated instruments; set `SIMULATE = False` in the Connect cell to use th
 ## Setup
 
 1. `pip install -r requirements.txt`
-2. Stage: install Thorlabs Kinesis (64-bit), and close its GUI before connecting. Zero the channels in Kinesis after powering up the BPC303.
+2. Stage: install Thorlabs Kinesis (64-bit), and close its GUI before connecting. Zero the channels in Kinesis after powering up the BPC303. Closing the stage in the notebook ramps its voltages to zero.
 3. Lock-in: install LabOne and keep its data server running.
 4. Camera: install ThorCam, then install the Python SDK that comes with it. In
    `C:\Program Files\Thorlabs\Scientific Imaging\Scientific Camera Support\Scientific_Camera_Interfaces.zip`,
