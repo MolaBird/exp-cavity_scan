@@ -45,6 +45,8 @@ notebook that made it.
   sample and the range.
 - **Manual scan** (the manual-scan cell): tagged `manual-scan`. "Finish" seals it.
 - Simulated runs are tagged `simulated` and hidden.
+- Runs on Connor's devices are tagged `Connor-devices` (all but the laser sent straight to the
+  detector): put it in `TAGS` or `MANUAL_TAGS` for new ones.
 
 In a terminal, `datman ls` lists the entries of this project, `datman show ID` shows one, and
 `datman note ID TEXT` adds what you learn later. In Python, `dm.find(...)` searches and
