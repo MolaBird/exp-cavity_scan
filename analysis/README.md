@@ -4,12 +4,12 @@ Data: the four manual scans of 2026-12-15, taken by stepping the laser current w
 are datman entries (tag `cavity-search`), found by the time stamp of the file they were imported
 from. The waveguide scan is read from its `scan_corrected.csv`, with the wavelengths corrected.
 
-| Scan | Original file | Sample |
-|---|---|---|
-| Waveguide | `173528` | S0.97-DX-M0 (no mirror holes), used as the laser power reference |
-| S1-D1-M8 | `184047` | device 1 |
-| S1-D2-M8 forward | `191032` | device 2 |
-| S1-D2-M8 backward | `193454` | device 2, after optimizing the alignment, scanned downwards |
+| Scan | Entry | Original file | Sample |
+|---|---|---|---|
+| Waveguide | `20261215-173528-0me3` | `173528` | S0.97-DX-M0 (no mirror holes), used as the laser power reference |
+| S1-D1-M8 | `20261215-184047-06t8` | `184047` | device 1 |
+| S1-D2-M8 forward | `20261215-191032-0e0w` | `191032` | device 2 |
+| S1-D2-M8 backward | `20261215-193454-0cc1` | `193454` | device 2, after optimizing the alignment, scanned downwards |
 
 The samples are from the daily log of 2026-12-15.
 
