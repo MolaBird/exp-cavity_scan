@@ -1,18 +1,17 @@
-"""Cavity scan: step the laser, read the lock-in, save every point as it arrives."""
+"""Cavity scan: step the laser, read the lock-in, save every point as it arrives (as a datman entry)."""
 
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, fields
-from datetime import datetime
-from pathlib import Path
 from typing import Any
 
+import datman as dm
 import numpy as np
 
 from instruments.laser import TunableLaser
 from instruments.lockin import LockIn
 from instruments.stage import Stage
-from storage import csv_rows, new_scan_path, save_metadata
+from storage import TABLE, csv_rows, timestamp
 
 
 @dataclass(frozen=True)
@@ -49,7 +48,7 @@ class ScanPoint:
 
 @dataclass(frozen=True)
 class ScanResult:
-    path: Path
+    entry: dm.Entry
     points: list[ScanPoint]
     status: str
 
@@ -84,28 +83,34 @@ def run_scan(
     lockin: LockIn,
     settings: ScanSettings,
     *,
-    directory: str | Path,
     sample: str,
+    name: str = "",
+    tags: str | Iterable[str] = (),
     notes: str = "",
     stage: Stage | None = None,
     on_point: Callable[[ScanPoint], None] = lambda point: None,
+    preview: Any = None,
+    store: dm.Store | None = None,
 ) -> ScanResult:
-    """Run the scan and save it. Interrupting the kernel keeps the points taken so far."""
+    """Run the scan and seal it as one datman entry; `preview` is a figure, such as ScanPlot.figure.
+
+    Interrupting the kernel seals the points taken so far. An instrument error keeps them as a
+    draft instead (`datman drafts`). Simulated scans are tagged "simulated" and hidden.
+    """
     if laser is None:
         raise ValueError("No laser connected: add a driver in instruments/laser.py")
     low, high = laser.frequency_range_thz
     if not all(low <= f <= high for f in (settings.start_thz, settings.stop_thz)):
         raise ValueError(f"The scan exceeds the laser range of {low}-{high} THz")
 
-    path = new_scan_path(directory, sample, settings.start_thz, settings.stop_thz)
     devices = {"laser": laser, "lockin": lockin} | ({"stage": stage} if stage else {})
-    instruments = {name: device.describe() for name, device in devices.items()}
+    instruments = {key: device.describe() for key, device in devices.items()}
+    simulated = any(info["simulated"] for info in instruments.values())
     metadata: dict[str, Any] = {
         "sample": sample,
-        "notes": notes,
         "status": "running",
-        "simulated": any(info["simulated"] for info in instruments.values()),
-        "started": _timestamp(),
+        "simulated": simulated,
+        "started": timestamp(),
         "scan": asdict(settings),
         "lockin": asdict(lockin.settings),
         "signal_unit": f"{lockin.settings.unit} rms",
@@ -114,33 +119,33 @@ def run_scan(
     }
     points: list[ScanPoint] = []
     status = "failed"
-    with csv_rows(path, [field.name for field in fields(ScanPoint)]) as write:
-        save_metadata(path, metadata)
-        try:
-            for point in acquire(laser, lockin, settings):
-                write(asdict(point))
-                points.append(point)
-                on_point(point)
-            status = "completed"
-        except KeyboardInterrupt:
-            status = "interrupted"
-        finally:
-            overloads = sum(point.overload for point in points)
-            save_metadata(
-                path,
-                metadata
-                | {
-                    "status": status,
-                    "finished": _timestamp(),
-                    "points": len(points),
-                    "overloaded_points": overloads,
-                },
-            )
-    print(f"Scan {status}: {len(points)} points saved to {path}")
+    with (store or dm.store()).new(
+        name or f"{sample} laser scan {settings.start_thz:.4f}-{settings.stop_thz:.4f} THz",
+        meta=metadata,
+        tags=["laser-scan", *([tags] if isinstance(tags, str) else tags)] + ["simulated"] * simulated,
+        notes=notes,
+        priority=-1 if simulated else 0,
+    ) as draft:
+        with csv_rows(draft.path(TABLE), [field.name for field in fields(ScanPoint)]) as write:
+            try:
+                for point in acquire(laser, lockin, settings):
+                    write(asdict(point))
+                    points.append(point)
+                    on_point(point)
+                status = "completed"
+            except KeyboardInterrupt:
+                status = "interrupted"
+        overloads = sum(point.overload for point in points)
+        draft.meta |= {
+            "status": status,
+            "finished": timestamp(),
+            "points": len(points),
+            "overloaded_points": overloads,
+        }
+        if preview is not None:
+            draft.preview(preview)
+    entry = draft.seal()  # sealed when the block ended: this only returns the entry
+    print(f"Scan {status}: {len(points)} points saved as {entry.id} in {entry.folder.as_posix()}")
     if overloads:
         print(f"Warning: input overload at {overloads} points. Increase input_range.")
-    return ScanResult(path, points, status)
-
-
-def _timestamp() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
+    return ScanResult(entry, points, status)

@@ -6,7 +6,8 @@ with simulated instruments; set `SIMULATE = False` in the Connect cell to use th
 
 ## Setup
 
-1. `pip install -r requirements.txt`
+1. `pip install -r requirements.txt`, then `datman setup` once on this computer (the data folders on
+   this computer and on the network drive). `datman.toml` fixes the project name.
 2. Stage: install Thorlabs Kinesis (64-bit), and close its GUI before connecting. Zero the channels in Kinesis after powering up the BPC303. Closing the stage in the notebook ramps its voltages to zero.
 3. Lock-in: install LabOne and keep its data server running.
 4. Camera: install ThorCam, then install the Python SDK that comes with it. In
@@ -26,17 +27,28 @@ with simulated instruments; set `SIMULATE = False` in the Connect cell to use th
 | `instruments/simulated.py` | Simulated version of every instrument |
 | `alignment.py` | Signal optimization |
 | `scan.py` | Cavity scan |
-| `storage.py` | File names, saving and loading |
+| `storage.py` | Reading the data of an entry, writing rows as they arrive |
 | `plotting.py` | Live plots |
 | `analysis/` | Analysis of measured scans, with its own README |
+| `scripts/` | One-off jobs, such as the import of the data taken before datman |
 | `tests/` | Hardware-free tests: `python -m unittest` |
 
 ## Data
 
-Each scan writes three files with the same name to `data/<date>/`:
+Data is kept with [datman](https://github.com/MolaBird/tool-datman), outside this repository: each
+run is one sealed entry in the local data folder, copied at once to the network drive. An entry
+holds `data/scan.csv` (one row per point, with X, Y and R in V or A rms), the settings and results
+as metadata, the notes, and the final plot as its preview. datman also records the commit and the
+notebook that made it.
 
-- `.csv`: one row per frequency, with X, Y and R in V or A (rms)
-- `.json`: sample, notes, status, all settings, stage position and instruments
-- `.png`: the final plot
+- **Laser scan** (`run_scan`): tagged `laser-scan`. Its name is set by `NAME`, or made from the
+  sample and the range.
+- **Manual scan** (the manual-scan cell): tagged `manual-scan`. "Finish" seals it.
+- Simulated runs are tagged `simulated` and hidden.
 
-`load_scan(path)` returns the data and the metadata.
+In a terminal, `datman ls` lists the entries of this project, `datman show ID` shows one, and
+`datman note ID TEXT` adds what you learn later. In Python, `dm.find(...)` searches and
+`read_table(entry)` returns the table, indexed by column name: `table["r"]`.
+
+Data taken before datman, in `data/`, was imported by `scripts/migrate_legacy_data.py`; those
+entries are tagged `imported`.

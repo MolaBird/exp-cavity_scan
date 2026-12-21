@@ -1,25 +1,19 @@
-"""Scan files: one CSV of data and one JSON of metadata with the same name."""
+"""Data storage with datman: one sealed entry per run, outside the repository.
+
+The data of a run is `scan.csv` in the entry; settings and results are its metadata.
+"""
 
 import csv
-import json
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import datman as dm
 import numpy as np
 
-
-def new_scan_path(directory: str | Path, sample: str, start_thz: float, stop_thz: float) -> Path:
-    """<directory>/<date>/<date>_<time>_<sample>_<start>-<stop>THz.csv"""
-    now = datetime.now()
-    label = re.sub(r"[^\w.-]+", "-", sample).strip("-.") or "unnamed"
-    name = f"{now:%Y%m%d_%H%M%S}_{label}_{start_thz:.4f}-{stop_thz:.4f}THz.csv"
-    path = Path(directory) / f"{now:%Y%m%d}" / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
+TABLE = "scan.csv"
 
 
 @contextmanager
@@ -36,12 +30,11 @@ def csv_rows(path: Path, columns: list[str]) -> Iterator[Any]:
         yield write
 
 
-def save_metadata(path: Path, metadata: dict[str, Any]) -> None:
-    path.with_suffix(".json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+def read_table(entry: dm.Entry | str, name: str = TABLE) -> np.ndarray:
+    """A CSV of an entry (or entry id), indexed by column name: table["r"]."""
+    entry = dm.get(entry) if isinstance(entry, str) else entry
+    return np.atleast_1d(np.genfromtxt(entry.path(name), delimiter=",", names=True, encoding="utf-8"))
 
 
-def load_scan(path: str | Path) -> tuple[np.ndarray, dict[str, Any]]:
-    """Return the data, indexed by column name (data["frequency_thz"]), and the metadata."""
-    path = Path(path)
-    data = np.atleast_1d(np.genfromtxt(path, delimiter=",", names=True, encoding="utf-8"))
-    return data, json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+def timestamp() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")

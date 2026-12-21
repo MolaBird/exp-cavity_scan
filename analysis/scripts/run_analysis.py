@@ -4,7 +4,6 @@ Run from anywhere: python analysis/scripts/run_analysis.py
 Writes analysis/figures/*.png and analysis/results/*.csv.
 """
 
-from pathlib import Path
 
 import matplotlib
 import numpy as np
@@ -19,13 +18,12 @@ from fringe_model import (
 )
 from matplotlib.figure import Figure
 
-DATA = ROOT / "data" / "20261215"
 FIGURES, RESULTS = ROOT / "analysis" / "figures", ROOT / "analysis" / "results"
-SCANS = {
-    "Waveguide": "173528",
-    "S1-D1-M8": "184047",
-    "S1-D2-M8 forward": "191032",
-    "S1-D2-M8 backward": "193454",
+SCANS = {  # time stamps of the original files, which the datman entries record as imported_from
+    "Waveguide": "20261215_173528",
+    "S1-D1-M8": "20261215_184047",
+    "S1-D2-M8 forward": "20261215_191032",
+    "S1-D2-M8 backward": "20261215_193454",
 }
 # Start of the tuning fit: found once by a grid search over offset, range and curvature
 TUNING_START = np.array([3424.9, 3.9, 0.45])
@@ -45,7 +43,7 @@ STYLE = {
 
 def analyse() -> tuple[list[Fit], list[np.ndarray]]:
     """Fit every scan and return the fits with the laser wavenumber at each step."""
-    scans = [read_scan(k, DATA / f"20261215_{t}_test-device_manual.csv") for k, t in SCANS.items()]
+    scans = [read_scan(label, stamp) for label, stamp in SCANS.items()]
     tuning = fit_tuning(scans, [fit_scan(scan).fringe for scan in scans], TUNING_START)
     shifts = np.r_[0, tuning[3:]]
     wavenumbers = [tuning_curve(tuning, s.step + shift) for s, shift in zip(scans, shifts)]

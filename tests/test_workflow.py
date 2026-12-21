@@ -7,14 +7,16 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import datman as dm
 import numpy as np
+from matplotlib.figure import Figure
 
 from alignment import AlignmentSettings, align
 from instruments.lockin import SETTLING_99, LockInSettings
 from instruments.simulated import VirtualSetup, simulated_instruments
 from instruments.stage import RAMP_STEP_V, PiezoStage, Position, center
 from scan import ScanSettings, run_scan
-from storage import load_scan
+from storage import TABLE, read_table
 
 
 def fast_setup(**changes: object) -> VirtualSetup:
@@ -138,10 +140,15 @@ class AlignmentTest(unittest.TestCase):
 class ScanTest(unittest.TestCase):
     settings = ScanSettings(194.95, 195.05, 1.0, average_time_s=0.05)
 
-    def run_in(self, directory: str, **kwargs: object):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.store = dm.Store(Path(folder.name), project="test", author="tester").init()
+
+    def scan(self, **kwargs: object):
         stage, lockin, laser, _ = simulated_instruments(fast_setup())
         lockin.configure(LockInSettings())
-        arguments = {"directory": directory, "sample": "chip A/3", "stage": stage} | kwargs
+        arguments = {"sample": "chip A/3", "stage": stage, "store": self.store} | kwargs
         return run_scan(laser, lockin, self.settings, **arguments)
 
     def test_frequencies(self) -> None:
@@ -149,17 +156,21 @@ class ScanTest(unittest.TestCase):
         down = ScanSettings(195.05, 194.95, 1.0).frequencies_thz
         np.testing.assert_allclose(down, self.settings.frequencies_thz[::-1])
 
-    def test_scan_is_saved(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            result = self.run_in(directory)
-            data, metadata = load_scan(result.path)
+    def test_scan_is_sealed_as_an_entry(self) -> None:
+        result = self.scan(tags="fringes, polarizer", notes="test run", preview=Figure())
+        entry = self.store.get(result.entry.id)
+        data = read_table(entry)
         self.assertEqual(len(data), 101)
         self.assertAlmostEqual(data["frequency_thz"][data["r"].argmax()], 195.0, delta=2e-3)
-        self.assertEqual((metadata["status"], metadata["simulated"]), ("completed", True))
-        self.assertIn("chip-A-3", result.path.name)
+        self.assertEqual((entry.meta["status"], entry.meta["points"]), ("completed", 101))
+        self.assertEqual(entry.tags, ("fringes", "laser-scan", "polarizer", "simulated"))
+        self.assertEqual((entry.name, entry.notes), ("chip A/3 laser scan 194.9500-195.0500 THz", "test run"))
+        self.assertIsNotNone(entry.preview)
+        self.assertEqual(entry.verify(), [])
+        self.assertEqual((entry.priority, len(self.store.find())), (-1, 0))  # simulated: hidden
 
     def test_stopped_scan_keeps_points(self) -> None:
-        for error, status in ((KeyboardInterrupt, "interrupted"), (RuntimeError, "failed")):
+        for error in (KeyboardInterrupt, RuntimeError):
             count = 0
 
             def stop(point) -> None:
@@ -168,18 +179,21 @@ class ScanTest(unittest.TestCase):
                 if count == 10:
                     raise error
 
-            with tempfile.TemporaryDirectory() as directory:
-                try:
-                    self.run_in(directory, on_point=stop)
-                except RuntimeError:
-                    pass
-                data, metadata = load_scan(next(Path(directory).rglob("*.csv")))
-            self.assertEqual((len(data), metadata["status"]), (10, status))
+            with self.subTest(error=error.__name__):
+                if error is KeyboardInterrupt:  # sealed with what was taken
+                    entry = self.scan(on_point=stop).entry
+                    self.assertEqual((len(read_table(entry)), entry.meta["status"]), (10, "interrupted"))
+                else:  # kept as a draft
+                    with self.assertRaises(RuntimeError):
+                        self.scan(on_point=stop)
+                    (draft,) = self.store.drafts()
+                    rows = np.genfromtxt(draft.path(TABLE), delimiter=",", names=True)
+                    self.assertEqual(len(rows), 10)
 
     def test_rejects_range_outside_laser(self) -> None:
         stage, lockin, laser, _ = simulated_instruments(fast_setup())
         with self.assertRaises(ValueError):
-            run_scan(laser, lockin, ScanSettings(180, 181, 1), directory=".", sample="s")
+            run_scan(laser, lockin, ScanSettings(180, 181, 1), sample="s", store=self.store)
 
 
 if __name__ == "__main__":

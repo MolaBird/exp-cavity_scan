@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import datman as dm
 import numpy as np
 from numpy.polynomial import legendre
 from scipy.interpolate import BSpline
@@ -18,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from instruments.laser import thz_to_nm  # noqa: E402
-from storage import load_scan  # noqa: E402
+from storage import TABLE, read_table  # noqa: E402
 
 WATER_LINES = ROOT / "analysis" / "reference" / "h2o_lines_hitran.csv"
 LAST_STEP = 145
@@ -68,8 +69,16 @@ class Fit:
         return curve.deriv()(self.scan.step)
 
 
-def read_scan(label: str, path: Path) -> Scan:
-    data, _ = load_scan(path)
+def legacy_entry(stamp: str) -> dm.Entry:
+    """The datman entry of a run saved before datman, by the time stamp of its old file name."""
+    (entry,) = dm.find(where={"imported_from": lambda path: stamp in path}, hidden=True)
+    return entry
+
+
+def read_scan(label: str, stamp: str) -> Scan:
+    """A manual scan of 2026-12-15, with corrected wavelengths where the entry has them."""
+    entry = legacy_entry(stamp)
+    data = read_table(entry, "scan_corrected.csv" if "scan_corrected.csv" in entry.files else TABLE)
     step = (thz_to_nm(data["frequency_thz"]) - 2918) / 0.048
     data, step = data[np.argsort(step)], np.sort(step)
     # 0.35 uV detector noise, plus 0.4 % relative

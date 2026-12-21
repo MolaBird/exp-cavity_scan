@@ -1,15 +1,17 @@
 # What is the wiggle in the manual QCL scans?
 
-Data: `data/20261215/`, taken by stepping the laser current with the knob.
+Data: the four manual scans of 2026-12-15, taken by stepping the laser current with the knob. They
+are datman entries (tag `cavity-search`), found by the time stamp of the file they were imported
+from. The waveguide scan is read from its `scan_corrected.csv`, with the wavelengths corrected.
 
-| Scan | File | Sample |
+| Scan | Original file | Sample |
 |---|---|---|
-| Waveguide | `173528` | waveguide, used as the laser power reference |
-| S1-D1-M8 | `184047` | device 1 (file assumed, see below) |
+| Waveguide | `173528` | S0.97-DX-M0 (no mirror holes), used as the laser power reference |
+| S1-D1-M8 | `184047` | device 1 |
 | S1-D2-M8 forward | `191032` | device 2 |
 | S1-D2-M8 backward | `193454` | device 2, after optimizing the alignment, scanned downwards |
 
-`184047` was assigned to S1-D1-M8 because it is the only other full scan of that day.
+The samples are from the daily log of 2026-12-15.
 
 ## Findings
 

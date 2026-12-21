@@ -4,6 +4,7 @@ ipywidgets
 numpy
 matplotlib
 scipy       # used by analysis/
+datman @ git+https://github.com/MolaBird/tool-datman.git  # data storage; `datman update` updates it
 zhinst      # Zurich Instruments LabOne API
 pythonnet   # .NET integration for Thorlabs motion control
 # thorlabs_tsi_sdk (camera) is not on PyPI: see README.md
