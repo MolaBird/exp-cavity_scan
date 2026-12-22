@@ -24,7 +24,10 @@ from scan import ScanPoint, ScanSettings
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 AXIS_COLORS = {"x": BLUE, "y": ORANGE, "z": AQUA}
+# Font of all text in the plots: the first of these that is installed
+FONTS = ["Aptos Mono", "Consolas", "DejaVu Sans Mono"]
 STYLE = {
+    "font.family": FONTS,
     "figure.facecolor": "white",
     "axes.edgecolor": INK,
     "axes.labelcolor": INK,
@@ -41,7 +44,6 @@ STYLE = {
     "ytick.color": INK,
     "lines.linewidth": 2,
 }
-LABEL_FONT = "monospace"  # font of the axis labels
 SIGNAL = "Lock-in signal R"  # name of the lock-in signal on the axes
 TICKS = {"x": 20, "y": 12}  # most labelled ticks along each axis of a full-width plot
 NICE_STEPS = (1, 2, 2.5, 5, 10)  # tick spacings, times a power of ten
@@ -59,8 +61,6 @@ def new_figure(
     for each in axes:
         each.xaxis.set_major_locator(MaxNLocator(TICKS["x"] // columns, steps=NICE_STEPS))
         each.yaxis.set_major_locator(MaxNLocator(TICKS["y"], steps=NICE_STEPS))
-        each.xaxis.label.set_fontfamily(LABEL_FONT)  # kept when the label text is set
-        each.yaxis.label.set_fontfamily(LABEL_FONT)
     return figure, axes
 
 
