@@ -14,7 +14,7 @@ import numpy as np
 from IPython.display import Image, display
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
-from matplotlib.ticker import EngFormatter, MaxNLocator
+from matplotlib.ticker import EngFormatter, Formatter, MaxNLocator
 
 from alignment import AlignmentPoint, AlignmentSettings
 from instruments.camera import Camera
@@ -60,6 +60,36 @@ def new_figure(
     return figure, axes
 
 
+class UnitInLabel(Formatter):
+    """Plain numbers on the ticks; the SI prefix and unit go into the axis label: "R (rms) [µV]"."""
+
+    PREFIXES = {-12: "p", -9: "n", -6: "µ", -3: "m", 0: "", 3: "k", 6: "M"}
+
+    def __init__(self, name: str, unit: str) -> None:
+        self.name, self.unit = name, unit
+        self.exponent, self.decimals = 0, 0
+
+    def set_locs(self, locs: Sequence[float]) -> None:
+        super().set_locs(locs)
+        largest = max((abs(value) for value in locs), default=0.0)
+        if largest > 0:
+            self.exponent = min(max(3 * int(np.floor(np.log10(largest) / 3)), -12), 6)
+        scaled = np.asarray(locs, dtype=float) / 10.0**self.exponent
+        # fewest decimals that show every tick exactly, such as 312.5
+        self.decimals = next(
+            (d for d in range(6) if np.allclose(np.round(scaled, d), scaled, rtol=0, atol=1e-9)), 6
+        )
+        self.axis.set_label_text(f"{self.name} [{self.PREFIXES[self.exponent]}{self.unit}]")
+
+    def __call__(self, value: float, pos: int | None = None) -> str:
+        return f"{value / 10.0**self.exponent:.{self.decimals}f}"
+
+
+def label_with_unit(axes: Axes, name: str, unit: str) -> None:
+    """Label the y axis "name [unit]", with the prefix that suits its ticks."""
+    axes.yaxis.set_major_formatter(UnitInLabel(name, unit))
+
+
 def set_title(axes: Axes, text: str) -> None:
     """Title in the size of STYLE, which `axes.set_title` alone would not use."""
     axes.set_title(text, fontsize=STYLE["axes.titlesize"], wrap=True)
@@ -95,10 +125,10 @@ def manual_scan_figure(
         markersize=8,
         linewidth=1.5,
     )
-    axes.set(xlabel="Laser current (mA)", ylabel=signal_label)
+    axes.set_xlabel("Laser current [mA]")
     set_title(axes, title)
     axes.ticklabel_format(axis="x", useOffset=False)
-    axes.yaxis.set_major_formatter(EngFormatter(unit))
+    label_with_unit(axes, signal_label, unit)
     axes.minorticks_on()
     return figure
 
@@ -143,15 +173,15 @@ class AlignmentPlot(LiveFigure):
             )[0]
             for axis in settings.axes
         }
-        axis_axes.set(xlabel="Offset from the start (µm)", ylabel="R (rms)")
+        axis_axes.set_xlabel("Offset from the start [µm]")
         set_title(axis_axes, "Signal along each axis" + _simulated_label(lockin))
         axis_axes.legend(loc="lower left")
         self._trace = trace_axes.plot([], [], color=BLUE, marker=".", markersize=8)[0]
-        trace_axes.set(xlabel="Step", ylabel="R (rms)")
+        trace_axes.set_xlabel("Step")
         set_title(trace_axes, "Signal during the walk")
         trace_axes.xaxis.set_major_locator(MaxNLocator(integer=True))
         for axes in self.axes:
-            axes.yaxis.set_major_formatter(EngFormatter(lockin.settings.unit))
+            label_with_unit(axes, "R (rms)", lockin.settings.unit)
 
     def update(self, point: AlignmentPoint) -> None:
         self._points.append(point)
@@ -176,11 +206,11 @@ class ScanPlot(LiveFigure):
         axes = self.axes[0]
         self._line = axes.plot([], [], color=BLUE, marker=".", markersize=5, linewidth=1.5)[0]
         axes.set_xlim(*sorted((settings.start_thz, settings.stop_thz)))
-        axes.set(xlabel="Laser frequency (THz)", ylabel="R (rms)")
+        axes.set_xlabel("Laser frequency [THz]")
         set_title(axes, sample + _simulated_label(lockin))
         axes.xaxis.set_major_locator(MaxNLocator(8, steps=NICE_STEPS))  # long labels: 194.960
         axes.ticklabel_format(axis="x", useOffset=False)
-        axes.yaxis.set_major_formatter(EngFormatter(lockin.settings.unit))
+        label_with_unit(axes, "R (rms)", lockin.settings.unit)
 
     def update(self, point: ScanPoint) -> None:
         self._points.append(point)
@@ -201,8 +231,8 @@ def live_signal(
     plot = LiveFigure()
     axes = plot.axes[0]
     line = axes.plot([], [], color=BLUE)[0]
-    axes.set(xlabel="Time (s)", ylabel="R (rms)")
-    axes.yaxis.set_major_formatter(EngFormatter(lockin.settings.unit))
+    axes.set_xlabel("Time [s]")
+    label_with_unit(axes, "R (rms)", lockin.settings.unit)
     samples: deque[tuple[float, float]] = deque(maxlen=history)
     started = time.monotonic()
     try:
