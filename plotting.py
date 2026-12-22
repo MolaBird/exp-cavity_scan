@@ -14,6 +14,7 @@ import numpy as np
 from IPython.display import Image, display
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
 from matplotlib.ticker import EngFormatter, Formatter, MaxNLocator
 
 from alignment import AlignmentPoint, AlignmentSettings
@@ -21,22 +22,22 @@ from instruments.camera import Camera
 from instruments.lockin import LockIn
 from scan import ScanPoint, ScanSettings
 
-BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
-INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
-AXIS_COLORS = {"x": BLUE, "y": ORANGE, "z": AQUA}
+# Colors in pairs: the dark one for markers, the light one for the line joining them
+DARK = {"blue": "navy", "red": "maroon", "green": "darkgreen"}
+LIGHT = {"blue": "cornflowerblue", "red": "tomato", "green": "palegreen"}
+AXIS_COLORS = {"x": "blue", "y": "red", "z": "green"}
+INK, GRID = "#000000", "#e6e6e6"
 # Font of all text in the plots: the first of these that is installed
-FONTS = ["Aptos Mono", "Consolas", "DejaVu Sans Mono"]
+FONTS = ["Consolas", "Aptos Mono", "DejaVu Sans Mono"]
 STYLE = {
     "font.family": FONTS,
     "figure.facecolor": "white",
     "axes.edgecolor": INK,
     "axes.labelcolor": INK,
-    "axes.titlesize": 15,
-    "axes.labelsize": 13,
-    "xtick.labelsize": 11,
-    "ytick.labelsize": 11,
-    # "axes.spines.top": False,
-    # "axes.spines.right": False,
+    "axes.titlesize": 17,
+    "axes.labelsize": 15,
+    "xtick.labelsize": 10,
+    "ytick.labelsize": 10,
     "axes.grid": True,
     "axes.axisbelow": True,
     "grid.color": GRID,
@@ -61,6 +62,9 @@ def new_figure(
     for each in axes:
         each.xaxis.set_major_locator(MaxNLocator(TICKS["x"] // columns, steps=NICE_STEPS))
         each.yaxis.set_major_locator(MaxNLocator(TICKS["y"], steps=NICE_STEPS))
+        each.minorticks_on()
+        each.grid(which="major", linestyle="-", linewidth=0.8, color=GRID)
+        each.grid(which="minor", linestyle=":", linewidth=0.5, color=GRID, alpha=0.7)
     return figure, axes
 
 
@@ -94,6 +98,23 @@ def label_with_unit(axes: Axes, name: str, unit: str) -> None:
     axes.yaxis.set_major_formatter(UnitInLabel(name, unit))
 
 
+def plot_points(
+    axes: Axes, x: Sequence[float], y: Sequence[float], color: str = "blue", *, joined: bool = True
+) -> Line2D:
+    """Hollow markers in the dark `color`, joined by a thin line in the light one."""
+    return axes.plot(
+        x,
+        y,
+        color=LIGHT[color],
+        linestyle="-" if joined else "none",
+        linewidth=1,
+        marker=".",
+        markersize=6,
+        markerfacecolor="none",
+        markeredgecolor=DARK[color],
+    )[0]
+
+
 def set_title(axes: Axes, text: str) -> None:
     """Title in the size of STYLE, which `axes.set_title` alone would not use."""
     axes.set_title(text, fontsize=STYLE["axes.titlesize"], wrap=True)
@@ -121,19 +142,11 @@ def manual_scan_figure(
     """Signal against laser current, joined in the order of the current."""
     figure, (axes,) = new_figure(height=4.5)
     order = np.argsort(current_ma)
-    axes.plot(
-        np.asarray(current_ma)[order],
-        np.asarray(signal)[order],
-        color=BLUE,
-        marker=".",
-        markersize=8,
-        linewidth=1.5,
-    )
+    plot_points(axes, np.asarray(current_ma)[order], np.asarray(signal)[order])
     axes.set_xlabel("Laser current [mA]")
     set_title(axes, title)
     axes.ticklabel_format(axis="x", useOffset=False)
     label_with_unit(axes, signal_label, unit)
-    axes.minorticks_on()
     return figure
 
 
@@ -172,18 +185,19 @@ class AlignmentPlot(LiveFigure):
         self._points: list[AlignmentPoint] = []
         axis_axes, trace_axes = self.axes
         self._lines = {
-            axis: axis_axes.plot(
-                [], [], "o", color=AXIS_COLORS[axis], markersize=8, markeredgecolor="white", label=axis
-            )[0]
+            axis: plot_points(axis_axes, [], [], AXIS_COLORS[axis], joined=False)
             for axis in settings.axes
         }
+        for axis, line in self._lines.items():
+            line.set(label=axis, markersize=8)
         axis_axes.set_xlabel("Offset from the start [µm]")
         set_title(axis_axes, "Signal along each axis" + _simulated_label(lockin))
         axis_axes.legend(loc="lower left")
-        self._trace = trace_axes.plot([], [], color=BLUE, marker=".", markersize=8)[0]
+        self._trace = plot_points(trace_axes, [], [])
         trace_axes.set_xlabel("Step")
         set_title(trace_axes, "Signal during the walk")
         trace_axes.xaxis.set_major_locator(MaxNLocator(integer=True))
+        trace_axes.xaxis.set_minor_locator(MaxNLocator(integer=True, nbins=50))
         for axes in self.axes:
             label_with_unit(axes, SIGNAL, lockin.settings.unit)
 
@@ -208,7 +222,7 @@ class ScanPlot(LiveFigure):
         super().__init__()
         self._points: list[ScanPoint] = []
         axes = self.axes[0]
-        self._line = axes.plot([], [], color=BLUE, marker=".", markersize=5, linewidth=1.5)[0]
+        self._line = plot_points(axes, [], [])
         axes.set_xlim(*sorted((settings.start_thz, settings.stop_thz)))
         axes.set_xlabel("Laser frequency [THz]")
         set_title(axes, sample + _simulated_label(lockin))
@@ -234,7 +248,7 @@ def live_signal(
     """Show R over time until `duration_s` has passed or the kernel is interrupted."""
     plot = LiveFigure()
     axes = plot.axes[0]
-    line = axes.plot([], [], color=BLUE)[0]
+    line = plot_points(axes, [], [])
     axes.set_xlabel("Time [s]")
     label_with_unit(axes, SIGNAL, lockin.settings.unit)
     samples: deque[tuple[float, float]] = deque(maxlen=history)
