@@ -30,7 +30,6 @@ with simulated instruments; set `SIMULATE = False` in the Connect cell to use th
 | `manual_scan.py` | Manual scan, with the laser current set by hand, until the laser has a driver |
 | `storage.py` | Reading the data of an entry, writing rows as they arrive |
 | `plotting.py` | Plots and their look: fonts, ticks, colors |
-| `analysis/` | Analysis of measured scans, with its own README |
 | `scripts/` | One-off jobs, such as the import of the data taken before datman |
 | `tests/` | Hardware-free tests: `python -m unittest` |
 

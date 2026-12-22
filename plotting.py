@@ -23,8 +23,8 @@ from instruments.lockin import LockIn
 from scan import ScanPoint, ScanSettings
 
 # Colors in pairs: the dark one for markers, the light one for the line joining them
-DARK = {"blue": "navy", "red": "maroon", "green": "darkgreen"}
-LIGHT = {"blue": "cornflowerblue", "red": "tomato", "green": "palegreen"}
+DARK = {"blue": "navy", "red": "maroon", "green": "darkgreen", "black": "black"}
+LIGHT = {"blue": "cornflowerblue", "red": "tomato", "green": "palegreen", "black": "lightgray"}
 AXIS_COLORS = {"x": "blue", "y": "red", "z": "green"}
 INK, GRID = "#000000", "#e6e6e6"
 # Font of all text in the plots: the first of these that is installed
@@ -34,7 +34,7 @@ STYLE = {
     "figure.facecolor": "white",
     "axes.edgecolor": INK,
     "axes.labelcolor": INK,
-    "axes.titlesize": 17,
+    "axes.titlesize": 15,
     "axes.labelsize": 15,
     "xtick.labelsize": 10,
     "ytick.labelsize": 10,
@@ -193,7 +193,7 @@ class AlignmentPlot(LiveFigure):
         axis_axes.set_xlabel("Offset from the start [µm]")
         set_title(axis_axes, "Signal along each axis" + _simulated_label(lockin))
         axis_axes.legend(loc="lower left")
-        self._trace = plot_points(trace_axes, [], [])
+        self._trace = plot_points(trace_axes, [], [], color='black')
         trace_axes.set_xlabel("Step")
         set_title(trace_axes, "Signal during the walk")
         trace_axes.xaxis.set_major_locator(MaxNLocator(integer=True))
