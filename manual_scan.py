@@ -22,7 +22,7 @@ from matplotlib.ticker import EngFormatter
 
 from instruments.lockin import MFLI, LockIn, Reading, average_samples
 from instruments.stage import Stage
-from plotting import manual_scan_figure, png, shown_width
+from plotting import SIGNAL, manual_scan_figure, png, shown_width
 from storage import TABLE, timestamp
 
 SCOPE_RATE_HZ = 60e6
@@ -56,7 +56,7 @@ class ManualSettings:
     @property
     def signal(self) -> tuple[str, str]:
         """Column of the signal and its axis label."""
-        return ("r", "R (rms)") if self.use_lockin else ("voltage_v", "Voltage input")
+        return ("r", SIGNAL) if self.use_lockin else ("voltage_v", "Voltage input")
 
 
 @dataclass(frozen=True)

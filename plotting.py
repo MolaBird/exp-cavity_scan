@@ -41,6 +41,8 @@ STYLE = {
     "ytick.color": INK,
     "lines.linewidth": 2,
 }
+LABEL_FONT = "monospace"  # font of the axis labels
+SIGNAL = "Lock-in signal R"  # name of the lock-in signal on the axes
 TICKS = {"x": 20, "y": 12}  # most labelled ticks along each axis of a full-width plot
 NICE_STEPS = (1, 2, 2.5, 5, 10)  # tick spacings, times a power of ten
 DPI = 150  # images are drawn at this resolution...
@@ -57,11 +59,13 @@ def new_figure(
     for each in axes:
         each.xaxis.set_major_locator(MaxNLocator(TICKS["x"] // columns, steps=NICE_STEPS))
         each.yaxis.set_major_locator(MaxNLocator(TICKS["y"], steps=NICE_STEPS))
+        each.xaxis.label.set_fontfamily(LABEL_FONT)  # kept when the label text is set
+        each.yaxis.label.set_fontfamily(LABEL_FONT)
     return figure, axes
 
 
 class UnitInLabel(Formatter):
-    """Plain numbers on the ticks; the SI prefix and unit go into the axis label: "R (rms) [µV]"."""
+    """Plain numbers on the ticks; the SI prefix and unit go into the axis label: "Lock-in signal R [µV]"."""
 
     PREFIXES = {-12: "p", -9: "n", -6: "µ", -3: "m", 0: "", 3: "k", 6: "M"}
 
@@ -181,7 +185,7 @@ class AlignmentPlot(LiveFigure):
         set_title(trace_axes, "Signal during the walk")
         trace_axes.xaxis.set_major_locator(MaxNLocator(integer=True))
         for axes in self.axes:
-            label_with_unit(axes, "R (rms)", lockin.settings.unit)
+            label_with_unit(axes, SIGNAL, lockin.settings.unit)
 
     def update(self, point: AlignmentPoint) -> None:
         self._points.append(point)
@@ -210,7 +214,7 @@ class ScanPlot(LiveFigure):
         set_title(axes, sample + _simulated_label(lockin))
         axes.xaxis.set_major_locator(MaxNLocator(8, steps=NICE_STEPS))  # long labels: 194.960
         axes.ticklabel_format(axis="x", useOffset=False)
-        label_with_unit(axes, "R (rms)", lockin.settings.unit)
+        label_with_unit(axes, SIGNAL, lockin.settings.unit)
 
     def update(self, point: ScanPoint) -> None:
         self._points.append(point)
@@ -232,7 +236,7 @@ def live_signal(
     axes = plot.axes[0]
     line = axes.plot([], [], color=BLUE)[0]
     axes.set_xlabel("Time [s]")
-    label_with_unit(axes, "R (rms)", lockin.settings.unit)
+    label_with_unit(axes, SIGNAL, lockin.settings.unit)
     samples: deque[tuple[float, float]] = deque(maxlen=history)
     started = time.monotonic()
     try:
