@@ -22,7 +22,8 @@ from matplotlib.ticker import EngFormatter
 
 from instruments.lockin import MFLI, LockIn, Reading, average_samples
 from instruments.stage import Stage
-from plotting import SIGNAL, manual_scan_figure, png, shown_width
+import plotting  # plotting.SIGNAL is looked up when used, so a reload in any order works
+from plotting import manual_scan_figure, png, shown_width
 from storage import TABLE, timestamp
 
 SCOPE_RATE_HZ = 60e6
@@ -56,7 +57,7 @@ class ManualSettings:
     @property
     def signal(self) -> tuple[str, str]:
         """Column of the signal and its axis label."""
-        return ("r", SIGNAL) if self.use_lockin else ("voltage_v", "Voltage input")
+        return ("r", plotting.SIGNAL) if self.use_lockin else ("voltage_v", "Voltage input")
 
 
 @dataclass(frozen=True)
