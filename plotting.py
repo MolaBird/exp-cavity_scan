@@ -1,12 +1,18 @@
-"""Live plots for the notebook. They work with any matplotlib backend."""
+"""Plots for the notebook and their look. They work with any matplotlib backend.
+
+Every plot takes its look from STYLE (fonts and colors) and TICKS (how many labelled ticks).
+"""
 
 import io
 import time
 from collections import deque
+from collections.abc import Sequence
 from pathlib import Path
 
 import matplotlib
+import numpy as np
 from IPython.display import Image, display
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.ticker import EngFormatter, MaxNLocator
 
@@ -22,7 +28,10 @@ STYLE = {
     "figure.facecolor": "white",
     "axes.edgecolor": INK,
     "axes.labelcolor": INK,
-    "axes.titlesize": 11,
+    "axes.titlesize": 15,
+    "axes.labelsize": 13,
+    "xtick.labelsize": 11,
+    "ytick.labelsize": 11,
     # "axes.spines.top": False,
     # "axes.spines.right": False,
     "axes.grid": True,
@@ -32,15 +41,72 @@ STYLE = {
     "ytick.color": INK,
     "lines.linewidth": 2,
 }
+TICKS = {"x": 20, "y": 12}  # most labelled ticks along each axis of a full-width plot
+NICE_STEPS = (1, 2, 2.5, 5, 10)  # tick spacings, times a power of ten
+DPI = 150  # images are drawn at this resolution...
+SHOWN_DPI = 100  # ...and shown at this many pixels per inch of figure
+
+
+def new_figure(
+    columns: int = 1, *, width: float = 8, height: float = 4
+) -> tuple[Figure, list[Axes]]:
+    """A figure in STYLE, with `columns` axes side by side."""
+    with matplotlib.rc_context(STYLE):
+        figure = Figure(figsize=(width, height), layout="constrained")
+        axes = list(figure.subplots(1, columns, squeeze=False)[0])
+    for each in axes:
+        each.xaxis.set_major_locator(MaxNLocator(TICKS["x"] // columns, steps=NICE_STEPS))
+        each.yaxis.set_major_locator(MaxNLocator(TICKS["y"], steps=NICE_STEPS))
+    return figure, axes
+
+
+def set_title(axes: Axes, text: str) -> None:
+    """Title in the size of STYLE, which `axes.set_title` alone would not use."""
+    axes.set_title(text, fontsize=STYLE["axes.titlesize"], wrap=True)
+
+
+def png(figure: Figure) -> bytes:
+    buffer = io.BytesIO()
+    figure.savefig(buffer, format="png", dpi=DPI)
+    return buffer.getvalue()
+
+
+def shown_width(figure: Figure) -> int:
+    """Width in pixels at which the figure is shown in the notebook."""
+    return round(figure.get_figwidth() * SHOWN_DPI)
+
+
+def manual_scan_figure(
+    current_ma: Sequence[float],
+    signal: Sequence[float],
+    *,
+    title: str,
+    signal_label: str,
+    unit: str,
+) -> Figure:
+    """Signal against laser current, joined in the order of the current."""
+    figure, (axes,) = new_figure(height=4.5)
+    order = np.argsort(current_ma)
+    axes.plot(
+        np.asarray(current_ma)[order],
+        np.asarray(signal)[order],
+        color=BLUE,
+        marker=".",
+        markersize=8,
+        linewidth=1.5,
+    )
+    axes.set(xlabel="Laser current (mA)", ylabel=signal_label)
+    set_title(axes, title)
+    axes.ticklabel_format(axis="x", useOffset=False)
+    axes.yaxis.set_major_formatter(EngFormatter(unit))
+    return figure
 
 
 class LiveFigure:
     """Figure that redraws in place, at most once per `interval_s`."""
 
     def __init__(self, columns: int = 1, *, interval_s: float = 0.3, width: float = 8) -> None:
-        with matplotlib.rc_context(STYLE):
-            self.figure = Figure(figsize=(width, 4), layout="constrained")
-            self.axes = list(self.figure.subplots(1, columns, squeeze=False)[0])
+        self.figure, self.axes = new_figure(columns, width=width)
         self._interval_s = interval_s
         self._last_draw = 0.0
         self._handle = display(self._render(), display_id=True)
@@ -56,9 +122,7 @@ class LiveFigure:
         self._last_draw = time.monotonic()
 
     def _render(self) -> Image:
-        buffer = io.BytesIO()
-        self.figure.savefig(buffer, format="png", dpi=100)
-        return Image(buffer.getvalue())
+        return Image(png(self.figure), width=shown_width(self.figure))
 
     def save(self, path: str | Path) -> None:
         self.redraw(force=True)
@@ -79,10 +143,11 @@ class AlignmentPlot(LiveFigure):
             for axis in settings.axes
         }
         axis_axes.set(xlabel="Offset from the start (µm)", ylabel="R (rms)")
-        axis_axes.set_title("Signal along each axis" + _simulated_label(lockin))
+        set_title(axis_axes, "Signal along each axis" + _simulated_label(lockin))
         axis_axes.legend(loc="lower left")
         self._trace = trace_axes.plot([], [], color=BLUE, marker=".", markersize=8)[0]
-        trace_axes.set(xlabel="Step", ylabel="R (rms)", title="Signal during the walk")
+        trace_axes.set(xlabel="Step", ylabel="R (rms)")
+        set_title(trace_axes, "Signal during the walk")
         trace_axes.xaxis.set_major_locator(MaxNLocator(integer=True))
         for axes in self.axes:
             axes.yaxis.set_major_formatter(EngFormatter(lockin.settings.unit))
@@ -111,7 +176,8 @@ class ScanPlot(LiveFigure):
         self._line = axes.plot([], [], color=BLUE, marker=".", markersize=5, linewidth=1.5)[0]
         axes.set_xlim(*sorted((settings.start_thz, settings.stop_thz)))
         axes.set(xlabel="Laser frequency (THz)", ylabel="R (rms)")
-        axes.set_title(sample + _simulated_label(lockin))
+        set_title(axes, sample + _simulated_label(lockin))
+        axes.xaxis.set_major_locator(MaxNLocator(8, steps=NICE_STEPS))  # long labels: 194.960
         axes.ticklabel_format(axis="x", useOffset=False)
         axes.yaxis.set_major_formatter(EngFormatter(lockin.settings.unit))
 
@@ -143,11 +209,12 @@ def live_signal(
             reading = lockin.read(average_time_s)
             samples.append((elapsed, reading.r))
             line.set_data(*zip(*samples))
-            axes.set_title(
+            set_title(
+                axes,
                 f"R = {EngFormatter(lockin.settings.unit, places=2)(reading.r)}, "
                 f"phase = {reading.phase_deg:.1f}°, reference = {reading.reference_hz:.1f} Hz"
                 + (", INPUT OVERLOAD" if reading.overload else "")
-                + _simulated_label(lockin)
+                + _simulated_label(lockin),
             )
             plot.redraw()
     except KeyboardInterrupt:
@@ -161,7 +228,7 @@ def live_camera(camera: Camera, *, duration_s: float = 60.0) -> None:
     axes = plot.axes[0]
     image = axes.imshow(camera.snapshot(), cmap="gray")
     axes.set_axis_off()
-    axes.set_title("Camera" + _simulated_label(camera))
+    set_title(axes, "Camera" + _simulated_label(camera))
     started = time.monotonic()
     try:
         while time.monotonic() - started < duration_s:
