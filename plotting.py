@@ -99,6 +99,7 @@ def manual_scan_figure(
     set_title(axes, title)
     axes.ticklabel_format(axis="x", useOffset=False)
     axes.yaxis.set_major_formatter(EngFormatter(unit))
+    axes.minorticks_on()
     return figure
 
 

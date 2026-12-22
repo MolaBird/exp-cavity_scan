@@ -74,13 +74,14 @@ class ManualScanTest(unittest.TestCase):
 
 
 class ManualPlotTest(unittest.TestCase):
-    def test_title_is_the_entry_name(self) -> None:
+    def test_title_fonts_and_minor_ticks(self) -> None:
         settings = ManualSettings(sample="chip A/3")
         figure = scan_figure(fake_points(settings, 50), settings, "V", note=" (fake data)")
         axes = figure.axes[0]
         self.assertEqual(axes.get_title(), "chip A/3 manual scan (fake data)")
         self.assertEqual(axes.title.get_fontsize(), STYLE["axes.titlesize"])
         self.assertEqual(axes.xaxis.label.get_fontsize(), STYLE["axes.labelsize"])
+        self.assertTrue(len(axes.xaxis.get_minorticklocs()) and len(axes.yaxis.get_minorticklocs()))
 
 
 if __name__ == "__main__":
