@@ -266,7 +266,7 @@ class AlignmentPlot(LiveFigure):
         handles = [Patch(color=LIGHT[AXIS_COLORS[axis]], alpha=0.35, label=f"chip {axis}") for axis in settings.axes]
         handles += [
             Line2D([], [], linestyle="none", marker=self.MARKERS[d], color=DARK["black"], markerfacecolor="none", label=label)
-            for d, label in ((1, "step up"), (-1, "step down"), (0, "at a chosen position"))
+            for d, label in ((1, "+ direction"), (-1, "- direction"), (0, "at a chosen position"))
         ]
         self.figure.legend(handles=handles, loc="outside lower center", ncols=len(handles), frameon=False)
 
