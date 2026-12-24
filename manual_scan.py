@@ -8,7 +8,6 @@ dies (`datman drafts --seal ID` keeps them); "Finish" seals the draft as one ent
 import csv
 import math
 import time
-from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -17,14 +16,12 @@ import datman as dm
 import ipywidgets as widgets
 import numpy as np
 from IPython.display import Image, display
-from matplotlib.figure import Figure
-from matplotlib.ticker import EngFormatter
 
 from instruments.lockin import MFLI, LockIn, Reading, average_samples
 from instruments.stage import Stage
 import plotting  # plotting.SIGNAL is looked up when used, so a reload in any order works
-from plotting import manual_scan_figure, png, shown_width
-from storage import TABLE, timestamp
+from plotting import ManualScanPlot, shown_width, si
+from storage import TABLE, attach, timestamp
 
 SCOPE_RATE_HZ = 60e6
 SCOPE_LENGTH = 16384  # samples of one scope record
@@ -107,14 +104,14 @@ class ManualScan:
         self.simulated = bool(lockin.describe()["simulated"])
         self._store = store if store is not None else dm.store()
         self._started, self._clock = timestamp(), time.monotonic()
+        self.plot = new_plot(settings, lockin.settings.unit, note=" (simulated)" if self.simulated else "")
         self._read_button = widgets.Button(description="Read point", button_style="primary")
         self._finish_button = widgets.Button(description="Finish")
         self._status = widgets.Label("No points yet")
-        self._image = widgets.Image(format="png")
         self._read_button.on_click(lambda _: self._on_read())
         self._finish_button.on_click(lambda _: self.finish())
         self.controls = widgets.VBox(
-            [widgets.HBox([self._read_button, self._finish_button]), self._status, self._image]
+            [widgets.HBox([self._read_button, self._finish_button]), self._status, self.plot.image]
         )
         if not settings.use_lockin and not self.simulated:
             set_up_voltage_input(lockin, settings.average_time_s)
@@ -122,15 +119,13 @@ class ManualScan:
             display(self.controls)
 
     def read_point(self) -> LockInPoint | VoltagePoint:
-        """Read one point, save it in the draft and redraw the plot."""
+        """Read one point and save it in the draft; the plot follows in the background."""
         if self.finished:
             raise RuntimeError("This scan is finished: rerun the cell to start a new one")
         point = self._read()
         self._save(point)
-        figure = self.figure()
-        self._image.value = png(figure)
-        self._image.layout.width = f"{shown_width(figure)}px"
-        self.draft.preview(self._image.value)
+        signal, _ = self.settings.signal
+        self.plot.add(point.current_ma, getattr(point, signal))
         return point
 
     def finish(self) -> dm.Entry | None:
@@ -142,21 +137,24 @@ class ManualScan:
             self._status.value = "Finished without points: nothing saved"
             return None
         try:
+            self.draft.preview(self.plot.png())
             self.entry = self.draft.seal()
         except Exception as error:
             self._status.value = (
                 f"Not sealed ({error}). `datman drafts --seal {self.draft.id}` keeps the points"
             )
             raise
-        self._status.value = (
-            f"{len(self.points)} points sealed as {self.entry.id} ({self.entry.name})"
-        )
+        message = f"Saved {len(self.points)} points as {self.entry.id}: {self.entry.name}"
+        self._status.value = message
+        print(message)
         return self.entry
 
-    def figure(self) -> Figure:
-        """The plot of the points so far."""
-        note = " (simulated)" if self.simulated else ""
-        return scan_figure(self.points, self.settings, self.lockin.settings.unit, note=note)
+    def attach(self, *files: str | Path, screenshot: bool = False, notes: str = "") -> None:
+        """Keep files, or the screenshot in the clipboard, with this run: in the run itself until
+        it is finished, after that as an entry of their own that the run's notes point to."""
+        if self.draft is None:
+            raise RuntimeError("No points yet: read a point first")
+        attach(self.entry or self.draft, *files, screenshot=screenshot, notes=notes, store=self._store)
 
     def _on_read(self) -> None:
         self._read_button.disabled = True
@@ -164,7 +162,7 @@ class ManualScan:
         try:
             point = self.read_point()
             signal, label = self.settings.signal
-            value = EngFormatter(self.lockin.settings.unit, places=2)(getattr(point, signal))
+            value = si(getattr(point, signal), self.lockin.settings.unit)
             last = f"{point.current_ma:.3f} mA, {label} = {value}"
             message = f"{len(self.points)} points. Last: {last}"
             if point.overload:
@@ -261,22 +259,32 @@ class ManualScan:
         }
 
 
-def scan_figure(
-    points: Sequence[LockInPoint | VoltagePoint],
-    settings: ManualSettings,
-    unit: str,
-    *,
-    note: str = "",
-) -> Figure:
+def resume_or_start(
+    previous: "ManualScan | None", lockin: LockIn, stage: Stage | None, settings: ManualSettings
+) -> "ManualScan":
+    """The open scan if there is one, else a new scan: rerunning the cell never ends a run.
+
+    A scan ends only with its Finish button (or `manual.finish()`).
+    """
+    if isinstance(previous, ManualScan) and not previous.finished and previous.points:
+        if previous.lockin is not lockin or previous.stage is not stage:  # reconnected since
+            previous.lockin, previous.stage = lockin, stage
+            if not previous.settings.use_lockin and not previous.simulated:
+                set_up_voltage_input(lockin, previous.settings.average_time_s)
+        display(previous.controls)
+        changed = " The changed settings apply after Finish." if settings != previous.settings else ""
+        print(
+            f"Continuing the open scan: {len(previous.points)} points in draft {previous.draft.id}. "
+            f"Click Finish to start a new one.{changed}"
+        )
+        return previous
+    return ManualScan(lockin, stage, settings)
+
+
+def new_plot(settings: ManualSettings, unit: str, *, note: str = "", show: bool = False) -> ManualScanPlot:
     """The plot of a manual scan, titled with the name of its entry and `note`."""
-    signal, label = settings.signal
-    return manual_scan_figure(
-        [point.current_ma for point in points],
-        [getattr(point, signal) for point in points],
-        title=settings.entry_name + note,
-        signal_label=label,
-        unit=unit,
-    )
+    _, label = settings.signal
+    return ManualScanPlot(title=settings.entry_name + note, signal_label=label, unit=unit, show=show)
 
 
 def fake_points(
@@ -321,9 +329,11 @@ def plot_fake_data(
     settings: ManualSettings, count: int = 300, *, start_ma: float = 20.0, stop_ma: float = 97.0
 ) -> None:
     """Show the plot of a manual scan with fake points, to check its look without hardware."""
-    points = fake_points(settings, count, start_ma=start_ma, stop_ma=stop_ma)
-    figure = scan_figure(points, settings, "V", note=" (fake data)")
-    display(Image(png(figure), width=shown_width(figure)))
+    plot = new_plot(settings, "V", note=" (fake data)")
+    signal, _ = settings.signal
+    for point in fake_points(settings, count, start_ma=start_ma, stop_ma=stop_ma):
+        plot.points.append((point.current_ma, getattr(point, signal)))
+    display(Image(plot.png(), width=shown_width(plot.figure)))
 
 
 # --- reading the MFLI ----------------------------------------------------------------------------

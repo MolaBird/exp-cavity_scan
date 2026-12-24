@@ -92,7 +92,8 @@ def run_scan(
     preview: Any = None,
     store: dm.Store | None = None,
 ) -> ScanResult:
-    """Run the scan and seal it as one datman entry; `preview` is a figure, such as ScanPlot.figure.
+    """Run the scan and seal it as one datman entry. `preview` is a figure, or a function that
+    gives one at the end, such as ScanPlot.png.
 
     Interrupting the kernel seals the points taken so far. An instrument error keeps them as a
     draft instead (`datman drafts`). Simulated scans are tagged "simulated" and hidden.
@@ -143,7 +144,7 @@ def run_scan(
             "overloaded_points": overloads,
         }
         if preview is not None:
-            draft.preview(preview)
+            draft.preview(preview() if callable(preview) else preview)
     entry = draft.seal()  # sealed when the block ended: this only returns the entry
     print(f"Scan {status}: {len(points)} points saved as {entry.id} in {entry.folder.as_posix()}")
     if overloads:

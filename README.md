@@ -10,9 +10,7 @@ with simulated instruments; set `SIMULATE = False` in the Connect cell to use th
    this computer and on the network drive). `datman.toml` fixes the project name.
 2. Stage: install Thorlabs Kinesis (64-bit), and close its GUI before connecting. Zero the channels in Kinesis after powering up the BPC303. Closing the stage in the notebook ramps its voltages to zero.
 3. Lock-in: install LabOne and keep its data server running.
-4. Camera: install ThorCam, then install the Python SDK that comes with it. In
-   `C:\Program Files\Thorlabs\Scientific Imaging\Scientific Camera Support\Scientific_Camera_Interfaces.zip`,
-   extract `SDK\Python Toolkit\thorlabs_tsi_camera_python_sdk_package.zip` and `pip install` that file.
+4. Camera: use ThorCam on its own; the program does not control the camera.
 
 ## Files
 
@@ -21,15 +19,15 @@ with simulated instruments; set `SIMULATE = False` in the Connect cell to use th
 | `cavity_scan.ipynb` | The workflow |
 | `instruments/stage.py` | BPC303 + MAX311D |
 | `instruments/lockin.py` | MFLI |
-| `instruments/camera.py` | CS165MU |
 | `instruments/laser.py` | Interface for the tunable laser, which still needs a driver |
 | `instruments/discovery.py` | Lists connected devices and serial numbers |
 | `instruments/simulated.py` | Simulated version of every instrument |
-| `alignment.py` | Signal optimization |
+| `alignment.py` | Signal optimization: walks the chip axes y, x, z in turn, as by hand |
+| `live_signal.py` | Live signal with its distribution; keeps the trace if asked |
 | `scan.py` | Cavity scan |
 | `manual_scan.py` | Manual scan, with the laser current set by hand, until the laser has a driver |
-| `storage.py` | Reading the data of an entry, writing rows as they arrive |
-| `plotting.py` | Plots and their look: fonts, ticks, colors |
+| `storage.py` | Reading the data of an entry, writing rows as they arrive, attaching files |
+| `plotting.py` | Plots and their look: fonts, ticks, colors. Live plots draw in a thread of their own |
 | `scripts/` | One-off jobs, such as the import of the data taken before datman |
 | `tests/` | Hardware-free tests: `python -m unittest` |
 
@@ -44,14 +42,22 @@ notebook that made it.
 - **Laser scan** (`run_scan`): tagged `laser-scan`. Its name is set by `NAME`, or made from the
   sample and the range.
 - **Manual scan** (`ManualScan`): tagged `manual-scan`. Its name is set by `name` in
-  `ManualSettings`, or made from the sample, and is also the title of its plot. "Finish" seals it.
+  `ManualSettings`, or made from the sample, and is also the title of its plot. "Finish" seals it;
+  rerunning the cell continues an unfinished run.
+- **Live signal** (`signal_trace.save(...)`): tagged `live-signal`, only when saved. Its metadata
+  holds the mean and std of the range chosen.
+- **Extra files** (`attach`, `manual.attach`): files or a screenshot from the clipboard. An
+  unfinished run takes them in, below `extra/`; a sealed one gets an entry of its own, tagged
+  `extra-files`, that names it in `meta["source"]`, and a note that points there.
 - Simulated runs are tagged `simulated` and hidden.
 - Runs on Connor's devices are tagged `Connor-devices` (all but the laser sent straight to the
   detector): put it in `TAGS`, or in `tags` of `ManualSettings`, for new ones.
 
-In a terminal, `datman ls` lists the entries of this project, `datman show ID` shows one, and
-`datman note ID TEXT` adds what you learn later. In Python, `dm.find(...)` searches and
-`read_table(entry)` returns the table, indexed by column name: `table["r"]`.
+Every save prints the id of the entry. The **Data** cells of the notebook show the newest entry
+(`dm.last()`) and how to annotate it: notes, tags, a star, hiding. In a terminal, `datman ls` lists
+the entries of this project, `datman show ID` shows one, and `datman note ID TEXT` adds what you
+learn later. In Python, `dm.find(...)` searches and `read_table(entry)` returns the table, indexed
+by column name: `table["r"]`.
 
 Data taken before datman, in `data/`, was imported by `scripts/migrate_legacy_data.py`; those
 entries are tagged `imported`.

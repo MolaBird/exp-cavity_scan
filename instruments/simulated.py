@@ -22,6 +22,7 @@ class VirtualSetup:
     peak_v: float = 1e-3
     background: float = 0.1  # off-resonance transmission relative to the peak
     noise_v: float = 5e-6
+    fluctuation: float = 0.0  # relative change of the signal from one reading to the next
     time_scale: float = 0.1  # waiting time relative to the real instruments
     position: Position = Position(10.0, 10.0, 10.0)
     frequency_thz: float = 195.0
@@ -29,8 +30,9 @@ class VirtualSetup:
 
     def signal(self) -> float:
         dx, dy, dz = (a - b for a, b in zip(self.position, self.optimum))
+        # Stage x is the chip's growth direction (focus): the coupling changes slowly along it
         coupling = np.exp(
-            -2 * (dx**2 + dy**2) / self.mode_radius_um**2 - 2 * dz**2 / self.depth_um**2
+            -2 * (dy**2 + dz**2) / self.mode_radius_um**2 - 2 * dx**2 / self.depth_um**2
         )
         detuning = 2e3 * (self.frequency_thz - self.resonance_thz) / self.linewidth_ghz
         return float(self.peak_v * coupling * (self.background + 1 / (1 + detuning**2)))
@@ -86,35 +88,22 @@ class SimulatedLockIn(_SimulatedDevice):
         time.sleep(wait * self._setup.time_scale)
         count = max(1, round(average_time_s * self.settings.sample_rate_hz))
         noise = self._setup.rng.normal(0, self._setup.noise_v, (2, count))
+        signal = self._setup.signal() * (1 + self._setup.rng.normal(0, self._setup.fluctuation))
         phase = np.radians(30)
         return average_samples(
-            self._setup.signal() * np.cos(phase) + noise[0],
-            self._setup.signal() * np.sin(phase) + noise[1],
+            signal * np.cos(phase) + noise[0],
+            signal * np.sin(phase) + noise[1],
             np.full(count, 600.0),
             overload=False,
         )
 
 
-class SimulatedCamera(_SimulatedDevice):
-    """Two 8 um couplers 50 um apart, with the input spot near the left one."""
-
-    def snapshot(self) -> np.ndarray:
-        row, col = np.mgrid[0:270, 0:360] / 4.0  # 4 px per um
-        image = self._setup.rng.normal(60, 5, row.shape)
-        for left in (16, 66):
-            image[(abs(col - left - 4) < 4) & (abs(row - 34) < 4)] += 120
-        dx, dy = (self._setup.position[i] - self._setup.optimum[i] for i in (0, 1))
-        image += 700 * np.exp(-((col - 20 - dx) ** 2 + (row - 34 - dy) ** 2) / 4)
-        return np.clip(image, 0, 1023).astype(np.uint16)
-
-
 def simulated_instruments(
     setup: VirtualSetup | None = None,
-) -> tuple[SimulatedStage, SimulatedLockIn, SimulatedLaser, SimulatedCamera]:
+) -> tuple[SimulatedStage, SimulatedLockIn, SimulatedLaser]:
     setup = setup or VirtualSetup()
     return (
         SimulatedStage(setup),
         SimulatedLockIn(setup),
         SimulatedLaser(setup),
-        SimulatedCamera(setup),
     )

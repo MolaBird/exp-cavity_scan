@@ -1,10 +1,9 @@
 """List the connected instruments and their serial numbers."""
 
-from instruments.camera import find_cameras
 from instruments.lockin import find_lockins
 from instruments.stage import find_stages
 
-FINDERS = {"Stage": find_stages, "Lock-in": find_lockins, "Camera": find_cameras}
+FINDERS = {"Stage": find_stages, "Lock-in": find_lockins}
 
 
 def list_devices() -> None:

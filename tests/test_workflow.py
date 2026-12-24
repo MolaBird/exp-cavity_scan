@@ -11,7 +11,7 @@ import datman as dm
 import numpy as np
 from matplotlib.figure import Figure
 
-from alignment import AlignmentSettings, align
+from alignment import AlignmentSettings, align, chip_position
 from instruments.lockin import SETTLING_99, LockInSettings
 from instruments.simulated import VirtualSetup, simulated_instruments
 from instruments.stage import RAMP_STEP_V, PiezoStage, Position, center
@@ -82,41 +82,49 @@ class StageCloseTest(unittest.TestCase):
 
 
 class AlignmentTest(unittest.TestCase):
-    def test_finds_optimum_for_several_starts(self) -> None:
-        for x, y in ((10, 10), (14.5, 6), (9, 12), (12.1, 8.7)):
-            setup = fast_setup(position=Position(x, y, 10))
-            stage, lockin, *_ = simulated_instruments(setup)
-            result = align(stage, lockin)
-            reached = setup.signal()
-            setup.position = setup.optimum
-            self.assertGreater(reached / setup.signal(), 0.97, (x, y))
-            self.assertLess(len(result.history), 50)
-            self.assertEqual(result.edge_axes, ())
+    def run_align(self, start, settings=AlignmentSettings(), **changes):
+        """The result, and the signal reached relative to the peak."""
+        setup = fast_setup(position=Position(*start), **changes)
+        stage, lockin, _ = simulated_instruments(setup)
+        result = align(stage, lockin, settings)
+        reached = setup.signal()
+        setup.position = setup.optimum
+        return result, reached / setup.signal()
 
-    def test_wrong_direction_costs_one_point(self) -> None:
-        setup = fast_setup(position=Position(10, 8.7, 11.5), optimum=Position(8.5, 8.7, 11.5))
-        stage, lockin, *_ = simulated_instruments(setup)
-        settings = AlignmentSettings(axes=("x",), steps_um=(0.5,))
-        xs = [point.position.x for point in align(stage, lockin, settings).history]
-        self.assertEqual(xs[:6], [10, 10.5, 9.5, 9, 8.5, 8])
+    def test_finds_optimum_for_several_starts(self) -> None:
+        for start in ((10, 10, 10), (14.5, 6, 10), (9, 12, 13), (12.1, 8.7, 11.5)):
+            result, reached = self.run_align(start)
+            self.assertGreater(reached, 0.97, start)
+            self.assertLess(len(result.history), 100)
+            self.assertEqual((result.edge_axes, result.returned_to_start), ((), False))
+
+    def test_noisy_readings(self) -> None:
+        optimum = np.array(VirtualSetup().optimum)
+        for seed in range(6):
+            start = optimum + np.random.default_rng(seed).uniform(-2.5, 2.5, 3)
+            result, reached = self.run_align(start, fluctuation=0.06, rng=np.random.default_rng(seed))
+            self.assertGreater(reached, 0.9, seed)
+
+    def test_stays_at_the_peak(self) -> None:
+        result, reached = self.run_align(VirtualSetup().optimum, fluctuation=0.1)
+        self.assertGreater(reached, 0.95)
+
+    def test_walks_chip_axes(self) -> None:
+        self.assertEqual(chip_position(Position(1, 2, 3)), Position(2, 3, 1))
+        result, _ = self.run_align((10, 10, 10), AlignmentSettings(axes=("x",)))  # chip x: stage y
+        moved = {axis for p in result.history for axis in "xyz" if getattr(p.position, axis) != 10}
+        self.assertEqual(moved, {"y"})
+        self.assertEqual({p.axis for p in result.history}, {None, "x"})
 
     def test_stays_in_window_and_reports_edge(self) -> None:
-        setup = fast_setup(position=Position(8, 8.7, 10))
-        stage, lockin, *_ = simulated_instruments(setup)
-        result = align(stage, lockin, AlignmentSettings(coupler_size_um=4))
-        xs = [point.position.x for point in result.history]
-        self.assertTrue(6 <= min(xs) and max(xs) == 10)
-        zs = [point.position.z for point in result.history]
-        self.assertTrue(8 <= min(zs) <= 10 < max(zs) <= 12)
+        # The peak is at stage y = 8.7, outside the window of 10-14 around the start
+        result, _ = self.run_align((12.1, 12, 11.5), AlignmentSettings(coupler_size_um=4))
+        ys = [point.position.y for point in result.history]
+        self.assertTrue(10 - 1e-9 <= min(ys) and max(ys) <= 14 + 1e-9)
         self.assertIn("x", result.edge_axes)
 
-    def test_axis_left_out_does_not_move(self) -> None:
-        stage, lockin, *_ = simulated_instruments(fast_setup())
-        result = align(stage, lockin, AlignmentSettings(axes=("x", "y")))
-        self.assertTrue(all(point.position.z == 10 for point in result.history))
-
     def test_interrupt_returns_to_best(self) -> None:
-        stage, lockin, *_ = simulated_instruments(fast_setup())
+        stage, lockin, _ = simulated_instruments(fast_setup())
         seen = []
 
         def stop(point) -> None:
@@ -125,7 +133,7 @@ class AlignmentTest(unittest.TestCase):
                 raise KeyboardInterrupt
 
         align(stage, lockin, on_point=stop)
-        self.assertEqual(stage.position, max(seen, key=lambda p: p.reading.r).position)
+        self.assertEqual(stage.position, max(seen[:8], key=lambda p: p.reading.r).position)
 
     def test_stage_limits(self) -> None:
         stage, *_ = simulated_instruments(fast_setup())
@@ -146,7 +154,7 @@ class ScanTest(unittest.TestCase):
         self.store = dm.Store(Path(folder.name), project="test", author="tester").init()
 
     def scan(self, **kwargs: object):
-        stage, lockin, laser, _ = simulated_instruments(fast_setup())
+        stage, lockin, laser = simulated_instruments(fast_setup())
         lockin.configure(LockInSettings())
         arguments = {"sample": "chip A/3", "stage": stage, "store": self.store} | kwargs
         return run_scan(laser, lockin, self.settings, **arguments)
@@ -191,7 +199,7 @@ class ScanTest(unittest.TestCase):
                     self.assertEqual(len(rows), 10)
 
     def test_rejects_range_outside_laser(self) -> None:
-        stage, lockin, laser, _ = simulated_instruments(fast_setup())
+        stage, lockin, laser = simulated_instruments(fast_setup())
         with self.assertRaises(ValueError):
             run_scan(laser, lockin, ScanSettings(180, 181, 1), sample="s", store=self.store)
 
