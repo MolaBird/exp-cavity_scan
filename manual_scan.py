@@ -19,7 +19,7 @@ from IPython.display import Image, display
 
 from fringes import Z_STAGE, at_heights, combine
 from instruments.lockin import MFLI, LockIn, Reading, average_samples
-from instruments.stage import Stage
+from instruments.stage import Position, Stage
 import plotting  # plotting.SIGNAL is looked up when used, so a reload in any order works
 from plotting import ManualScanPlot, shown_width, si
 from storage import TABLE, attach, timestamp
@@ -115,6 +115,7 @@ class ManualScan:
         self.lockin, self.stage, self.settings = lockin, stage, settings
         self.points: list[LockInPoint | VoltagePoint] = []
         self.draft: dm.Draft | None = None  # started with the first point
+        self.center: Position | None = None  # of the three heights: the stage position at the first point
         self.entry: dm.Entry | None = None
         self.finished = False
         self.simulated = bool(lockin.describe()["simulated"])
@@ -233,7 +234,9 @@ class ManualScan:
             read = self._simulated_read
         else:
             read = lambda: read_lockin(self.lockin, self.settings.average_time_s)  # noqa: E731
-        heights = at_heights(self.stage, self.settings.height_step_um, read)
+        if self.center is None:
+            self.center = self.stage.position
+        heights = at_heights(self.stage, self.settings.height_step_um, read, self.center)
         readings = [reading for _, (reading, _) in heights]
         reading = combine(readings)
         return HeightsPoint(
@@ -306,6 +309,7 @@ class ManualScan:
             "lockin": asdict(lockin.settings),
             "signal_unit": f"{lockin.settings.unit} rms" if settings.use_lockin else "V",
             "stage_position_um": stage.position._asdict() if stage else None,
+            "height_center_um": self.center._asdict() if self.center else None,  # held for every point
             "instruments": devices,
             "points": len(self.points),
             "overloaded_points": sum(point.overload for point in self.points),
@@ -321,6 +325,8 @@ def resume_or_start(
     """
     if isinstance(previous, ManualScan) and not previous.finished and previous.points:
         if previous.lockin is not lockin or previous.stage is not stage:  # reconnected since
+            if previous.stage is not stage:
+                previous.center = None  # closing the stage zeroed it: start from where it is now
             previous.lockin, previous.stage = lockin, stage
             if not previous.settings.use_lockin and not previous.simulated:
                 set_up_voltage_input(lockin, previous.settings.average_time_s)

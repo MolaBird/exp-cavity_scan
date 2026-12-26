@@ -7,10 +7,9 @@ the signal hardly changes. Reading at z - P/2, z and z + P/2 and averaging X and
 1:2:1 cancels them; an error of the step leaves little, to first order.
 """
 
-import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
-from typing import Any, TypeVar
+from typing import TypeVar
 
 import datman as dm
 import numpy as np
@@ -32,10 +31,17 @@ Z_LABEL = "Chip z from the start [µm]"
 T = TypeVar("T")
 
 
-def at_heights(stage: Stage, step_um: float, read: Callable[[], T]) -> list[tuple[float, T]]:
-    """`read()` at chip z - step, z and z + step, as (stage position along chip z, result); the stage
-    returns to z afterwards, also after an error."""
-    start = stage.position
+def at_heights(
+    stage: Stage, step_um: float, read: Callable[[], T], center: Position | None = None
+) -> list[tuple[float, T]]:
+    """`read()` at chip z - step, z and z + step around `center`, as (stage position along chip z, result);
+    the stage returns to `center` afterwards, also after an error.
+
+    Give the same `center` for every point of a scan: the position the stage reads is a few nm off the
+    target it holds (18.6, -6.7, 7.9 nm along stage x, y, z on 26 Dec), so starting from a fresh reading
+    each time would walk the stage away by that much per point.
+    """
+    start = stage.position if center is None else center
     results = []
     try:
         for offset in (-step_um, 0.0, step_um):

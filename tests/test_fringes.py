@@ -11,7 +11,8 @@ import numpy as np
 
 from fringes import combine, fit_fringes, height_scan
 from instruments.lockin import LockInSettings, Reading
-from instruments.simulated import VirtualSetup, simulated_instruments
+from instruments.simulated import SimulatedStage, VirtualSetup, simulated_instruments
+from instruments.stage import Position
 from manual_scan import ManualScan, ManualSettings
 from storage import read_table
 
@@ -62,6 +63,25 @@ class FringesTest(unittest.TestCase):
         alone, cured = (table[key] / resonance for key in ("r_center", "r"))
         self.assertGreater(alone.std() / alone.mean(), 0.02)
         self.assertLess(cured.std() / cured.mean(), 0.003)
+
+    def test_stage_does_not_walk_away(self) -> None:
+        """The real stage reads a few nm off the target it holds; returning to a fresh reading after every
+        point would walk it away by that much per point."""
+
+        class OffsetStage(SimulatedStage):
+            @property
+            def position(self) -> Position:
+                return Position(*(a + b for a, b in zip(self._setup.position, (0.0186, -0.0067, 0.0079))))
+
+        stage = OffsetStage(self.setup)
+        start = self.setup.position  # the target the stage holds
+        settings = ManualSettings(sample="chip A/3", height_step_um=0.75)
+        manual = ManualScan(self.lockin, stage, settings, store=self.store, show=False)
+        for _ in range(20):
+            manual.read_point()
+        np.testing.assert_allclose(self.setup.position, Position(*(a + b for a, b in zip(start, (0.0186, -0.0067, 0.0079)))))
+        heights = {point.stage_z_um for point in manual.points}
+        self.assertEqual(len(heights), 1)  # the middle height is the same for every point
 
     def test_needs_stage_and_lockin(self) -> None:
         settings = ManualSettings(sample="chip A/3", height_step_um=0.78)
