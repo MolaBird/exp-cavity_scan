@@ -206,24 +206,34 @@ class ManualScanPlot(LiveFigure):
     """Signal against laser current, joined in the order of the current.
 
     The newest point is filled red and the one before it hollow red, so that a point taken at a
-    current that was measured before is easy to find.
+    current that was measured before is easy to find. With `second_label`, a second signal of every
+    point is drawn in gray behind it, such as the signal at one height next to the 1:2:1 average.
     """
 
-    def __init__(self, *, title: str, signal_label: str, unit: str, show: bool = True) -> None:
+    def __init__(self, *, title: str, signal_label: str, unit: str, show: bool = True,
+                 x_label: str = "Laser current [mA]", labels: tuple[str, str] | None = None) -> None:
         super().__init__(height=4.5, show=show)
         axes = self.axes[0]
         self.points: list[tuple[float, float]] = []  # current, signal; in the order measured
+        self.second: list[tuple[float, float]] = []  # current, second signal
+        self._second = plot_points(axes, [], [], color="black") if labels else None
         self._line = plot_points(axes, [], [])
         marker = {"linestyle": "none", "marker": "o", "markeredgecolor": DARK["red"], "zorder": 3}
         self._previous = axes.plot([], [], **marker, markersize=7, markerfacecolor="none")[0]
         self._newest = axes.plot([], [], **marker, markersize=8, markerfacecolor=LIGHT["red"])[0]
-        axes.set_xlabel("Laser current [mA]")
+        if labels:
+            self._line.set_label(labels[0])
+            self._second.set_label(labels[1])
+            axes.legend(handles=[self._line, self._second], loc="best")
+        axes.set_xlabel(x_label)
         set_title(axes, title)
         axes.ticklabel_format(axis="x", useOffset=False)
         label_with_unit(axes, signal_label, unit)
 
-    def add(self, current_ma: float, signal: float) -> None:
+    def add(self, current_ma: float, signal: float, second: float | None = None) -> None:
         self.points.append((current_ma, signal))
+        if second is not None:
+            self.second.append((current_ma, second))
         self.redraw()
 
     def _put_data(self) -> None:
@@ -232,6 +242,10 @@ class ManualScanPlot(LiveFigure):
         self._line.set_data(points[order, 0], points[order, 1])
         self._newest.set_data(points[-1:, 0], points[-1:, 1])
         self._previous.set_data(points[-2:-1, 0], points[-2:-1, 1])
+        if self._second is not None:
+            second = np.array(self.second[:]).reshape(-1, 2)
+            order = np.argsort(second[:, 0])
+            self._second.set_data(second[order, 0], second[order, 1])
 
 
 class AlignmentPlot(LiveFigure):

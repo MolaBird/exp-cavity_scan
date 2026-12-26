@@ -24,6 +24,7 @@ with simulated instruments; set `SIMULATE = False` in the Connect cell to use th
 | `instruments/simulated.py` | Simulated version of every instrument |
 | `alignment.py` | Signal optimization: walks the chip axes y, x, z in turn, as by hand |
 | `live_signal.py` | Live signal with its distribution; keeps the trace if asked |
+| `fringes.py` | The fringes of the objective's stray beam: scan along chip z, and the 1:2:1 average over three heights that cancels them |
 | `scan.py` | Cavity scan |
 | `manual_scan.py` | Manual scan, with the laser current set by hand, until the laser has a driver |
 | `storage.py` | Reading the data of an entry, writing rows as they arrive, attaching files |
@@ -44,6 +45,10 @@ notebook that made it.
 - **Manual scan** (`ManualScan`): tagged `manual-scan`. Its name is set by `name` in
   `ManualSettings`, or made from the sample, and is also the title of its plot. "Finish" seals it;
   rerunning the cell continues an unfinished run.
+- **Fringes along chip z** (`height_scan`): tagged `height-scan` and `fringes`; R at a fixed current
+  against chip z, with the period and amplitude of the fringes, and what the 1:2:1 average leaves, in
+  its metadata. A manual scan with `height_step_um` keeps R of each height in `r_minus`, `r_center`,
+  `r_plus`, and their 1:2:1 average in `x`, `y`, `r`.
 - **Live signal** (`signal_trace.save(...)`): tagged `live-signal`, only when saved. Its metadata
   holds the mean and std of the range chosen.
 - **Extra files** (`attach`, `manual.attach`): files or a screenshot from the clipboard. An

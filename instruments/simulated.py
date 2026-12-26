@@ -23,6 +23,12 @@ class VirtualSetup:
     background: float = 0.1  # off-resonance transmission relative to the peak
     noise_v: float = 5e-6
     fluctuation: float = 0.0  # relative change of the signal from one reading to the next
+    # Stray beam from the objective (study 2026-12-24_fringes_modeling): it misses the chip and
+    # interferes with the signal, which travels stray_path_mm further and gains one period of phase
+    # for every fringe_period_um of chip z (stage x)
+    stray_v: float = 0.0  # what the stray beam alone would read
+    stray_path_mm: float = 62.54
+    fringe_period_um: float = 1.57
     time_scale: float = 0.1  # waiting time relative to the real instruments
     position: Position = Position(10.0, 10.0, 10.0)
     frequency_thz: float = 195.0
@@ -35,7 +41,14 @@ class VirtualSetup:
             -2 * (dy**2 + dz**2) / self.mode_radius_um**2 - 2 * dx**2 / self.depth_um**2
         )
         detuning = 2e3 * (self.frequency_thz - self.resonance_thz) / self.linewidth_ghz
-        return float(self.peak_v * coupling * (self.background + 1 / (1 + detuning**2)))
+        signal = self.peak_v * coupling * (self.background + 1 / (1 + detuning**2))
+        if self.stray_v:
+            cycles = (
+                self.frequency_thz * self.stray_path_mm / 0.299792458  # THz mm / (mm/ps)
+                + self.position.x / self.fringe_period_um
+            )
+            signal += self.stray_v + 2 * np.sqrt(signal * self.stray_v) * np.cos(2 * np.pi * cycles)
+        return float(signal)
 
 
 class _SimulatedDevice:

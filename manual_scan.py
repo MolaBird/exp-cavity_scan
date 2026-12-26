@@ -17,6 +17,7 @@ import ipywidgets as widgets
 import numpy as np
 from IPython.display import Image, display
 
+from fringes import Z_STAGE, at_heights, combine
 from instruments.lockin import MFLI, LockIn, Reading, average_samples
 from instruments.stage import Stage
 import plotting  # plotting.SIGNAL is looked up when used, so a reload in any order works
@@ -37,10 +38,15 @@ class ManualSettings:
     use_lockin: bool = True  # False: average of the voltage input itself, like a DAQ
     average_time_s: float = 1.0  # for both the signal and the laser current
     monitor_ma_per_v: float = -100.0  # current monitor on Aux Input 1
+    # Above 0: every point is read at chip z - step, z and z + step (stage x) and X and Y are
+    # averaged 1:2:1, which cancels the fringes of the objective's stray beam (0.78: fringes.py)
+    height_step_um: float = 0.0
 
     def __post_init__(self) -> None:
         if self.average_time_s <= 0:
             raise ValueError("average_time_s must be positive")
+        if self.height_step_um < 0 or (self.height_step_um and not self.use_lockin):
+            raise ValueError("height_step_um must be 0 or positive, and needs use_lockin=True")
         if not self.use_lockin and self.average_time_s > MAX_VOLTAGE_AVERAGE_S:
             raise ValueError(
                 f"average_time_s can be at most {MAX_VOLTAGE_AVERAGE_S:.1f} s without the lock-in"
@@ -77,6 +83,16 @@ class LockInPoint(ManualPoint):
 
 
 @dataclass(frozen=True)
+class HeightsPoint(LockInPoint):
+    """X, Y and R of the 1:2:1 average over three heights; R of each height as well."""
+
+    r_minus: float  # at chip z - step
+    r_center: float  # at chip z: what a reading without the cure gives
+    r_plus: float
+    stage_z_um: float  # stage position along chip z, at the middle height
+
+
+@dataclass(frozen=True)
 class VoltagePoint(ManualPoint):
     voltage_v: float
     voltage_std_v: float  # spread of the samples, not the error of the mean
@@ -102,6 +118,8 @@ class ManualScan:
         self.entry: dm.Entry | None = None
         self.finished = False
         self.simulated = bool(lockin.describe()["simulated"])
+        if settings.height_step_um and stage is None:
+            raise ValueError("height_step_um needs the stage: connect it in the Connect cell")
         self._store = store if store is not None else dm.store()
         self._started, self._clock = timestamp(), time.monotonic()
         self.plot = new_plot(settings, lockin.settings.unit, note=" (simulated)" if self.simulated else "")
@@ -125,7 +143,7 @@ class ManualScan:
         point = self._read()
         self._save(point)
         signal, _ = self.settings.signal
-        self.plot.add(point.current_ma, getattr(point, signal))
+        self.plot.add(point.current_ma, getattr(point, signal), getattr(point, "r_center", None))
         return point
 
     def finish(self) -> dm.Entry | None:
@@ -164,6 +182,8 @@ class ManualScan:
             signal, label = self.settings.signal
             value = si(getattr(point, signal), self.lockin.settings.unit)
             last = f"{point.current_ma:.3f} mA, {label} = {value}"
+            if isinstance(point, HeightsPoint):
+                last += f" (at z alone {si(point.r_center, self.lockin.settings.unit)})"
             message = f"{len(self.points)} points. Last: {last}"
             if point.overload:
                 message += ", INPUT OVERLOAD"
@@ -177,6 +197,8 @@ class ManualScan:
 
     def _read(self) -> LockInPoint | VoltagePoint:
         average_s = self.settings.average_time_s
+        if self.settings.height_step_um:
+            return self._read_heights()
         if self.settings.use_lockin:
             if self.simulated:
                 reading, monitor = self._simulated_read()
@@ -203,6 +225,30 @@ class ManualScan:
             voltage_std_v=float(voltage.std()),
             input_range_v=self.lockin.settings.input_range,
             overload=int(not self.simulated and self.lockin._overloaded()),
+        )
+
+    def _read_heights(self) -> HeightsPoint:
+        """Three lock-in readings, at chip z - step, z and z + step, and their 1:2:1 average."""
+        if self.simulated:
+            read = self._simulated_read
+        else:
+            read = lambda: read_lockin(self.lockin, self.settings.average_time_s)  # noqa: E731
+        heights = at_heights(self.stage, self.settings.height_step_um, read)
+        readings = [reading for _, (reading, _) in heights]
+        reading = combine(readings)
+        return HeightsPoint(
+            **self._current(np.concatenate([monitor for _, (_, monitor) in heights])),
+            x=reading.x,
+            y=reading.y,
+            r=reading.r,
+            phase_deg=reading.phase_deg,
+            r_std=reading.r_std,
+            reference_hz=reading.reference_hz,
+            overload=int(reading.overload),
+            r_minus=readings[0].r,
+            r_center=readings[1].r,
+            r_plus=readings[2].r,
+            stage_z_um=heights[1][0],
         )
 
     def _simulated_read(self) -> tuple[Reading, np.ndarray]:
@@ -249,6 +295,13 @@ class ManualScan:
                 ),
                 "monitor_ma_per_v": settings.monitor_ma_per_v,
                 "average_time_s": settings.average_time_s,
+                "height_step_um": settings.height_step_um,
+                "heights": (
+                    f"X and Y averaged 1:2:1 over chip z - step, z, z + step (stage {Z_STAGE}); "
+                    "R of each height in r_minus, r_center, r_plus"
+                    if settings.height_step_um
+                    else "one height"
+                ),
             },
             "lockin": asdict(lockin.settings),
             "signal_unit": f"{lockin.settings.unit} rms" if settings.use_lockin else "V",
@@ -284,7 +337,8 @@ def resume_or_start(
 def new_plot(settings: ManualSettings, unit: str, *, note: str = "", show: bool = False) -> ManualScanPlot:
     """The plot of a manual scan, titled with the name of its entry and `note`."""
     _, label = settings.signal
-    return ManualScanPlot(title=settings.entry_name + note, signal_label=label, unit=unit, show=show)
+    labels = ("1:2:1 over three heights", "at the middle height alone") if settings.height_step_um else None
+    return ManualScanPlot(title=settings.entry_name + note, signal_label=label, unit=unit, show=show, labels=labels)
 
 
 def fake_points(
