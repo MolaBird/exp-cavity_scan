@@ -142,19 +142,26 @@ class PiezoStage:
         index = Position._fields.index(axis)
         center = self.position[index] if center_um is None else center_um
         dither = plan_dither(axis, center, amplitude_um, frequency_hz, sample_ms, self.travel)
-        channel = self._channels[index]
+        channel, api = self._channels[index], self._table_api()
         for k, value in enumerate(dither_values(dither)):  # um in closed loop, as SetPosition
-            channel.SetLUTwaveSample(self._api.Int16(k), self._api.Decimal(value))
-        parameters = self._api.LUTWaveParameters()
-        parameters.Mode = self._api.LUTWaveParameters.PiezoOutputLUTModes.Continuous
-        parameters.CycleLength = self._api.Int16(dither.samples)
-        parameters.NumberOfCycles = self._api.UInt32(1)  # ignored when continuous
-        parameters.LUTValDelay = self._api.UInt32(sample_ms)
-        parameters.PreCycleDelay = parameters.PostCycleDelay = self._api.UInt32(0)
+            channel.SetLUTwaveSample(api.Int16(k), api.Decimal(value))
+        parameters = api.LUTWaveParameters()
+        parameters.Mode = api.LUTWaveParameters.PiezoOutputLUTModes.Continuous
+        parameters.CycleLength = api.Int16(dither.samples)
+        parameters.NumberOfCycles = api.UInt32(1)  # ignored when continuous
+        parameters.LUTValDelay = api.UInt32(sample_ms)
+        parameters.PreCycleDelay = parameters.PostCycleDelay = api.UInt32(0)
         channel.SetLUTwaveParams(parameters)
         channel.StartLUTwave()
         self.dither = dither
         return dither
+
+    def _table_api(self) -> SimpleNamespace:
+        """The Kinesis API, loaded again if this stage was opened before the waveform table was added:
+        reconnecting would zero the voltages and lose the alignment."""
+        if not hasattr(self._api, "LUTWaveParameters"):
+            self._api = _load_kinesis(KINESIS_DIR)
+        return self._api
 
     def stop_dither(self) -> None:
         """Stop the sine and hold its center again."""
