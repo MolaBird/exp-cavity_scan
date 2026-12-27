@@ -87,6 +87,9 @@ class TableChannel(FakeChannel):
     def GetPosition(self) -> float:
         return self.position
 
+    def GetMaxOutputVoltage(self) -> float:
+        return 75.0
+
 
 class FakeTableParameters:
     PiezoOutputLUTModes = SimpleNamespace(Continuous="continuous")
@@ -102,12 +105,13 @@ class StageDitherTest(unittest.TestCase):
         self.stage.travel = Position(20.0, 20.0, 20.0)
         self.stage._tolerance_um, self.stage._timeout_s = 0.05, 1.0
 
-    def test_table_in_um_around_the_position(self) -> None:
+    def test_table_around_the_position(self) -> None:
+        """Kinesis takes the samples as volts of 75 V, which the controller applies to the 20 um travel."""
         dither = self.stage.start_dither("x", 0.57, 19.0)
         channel = self.stage._channels[0]
         self.assertEqual(sorted(channel.table), list(range(53)))
-        self.assertEqual(channel.table[0], 9.0)
-        self.assertAlmostEqual(max(channel.table.values()), 9.57, places=3)
+        self.assertAlmostEqual(channel.table[0], 9.0 * 75 / 20)
+        self.assertAlmostEqual(max(channel.table.values()), 9.57 * 75 / 20, delta=0.01)
         self.assertEqual((channel.parameters.CycleLength, channel.parameters.LUTValDelay), (53, 1))
         self.assertEqual(channel.parameters.Mode, "continuous")
         self.assertEqual(channel.log, ["start"])

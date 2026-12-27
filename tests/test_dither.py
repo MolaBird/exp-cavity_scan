@@ -57,7 +57,7 @@ class DitherTest(unittest.TestCase):
             made = 1 / np.hypot(1, test.frequency_hz / self.setup.dither_bandwidth_hz)
             self.assertAlmostEqual(test.spread_um / DITHER_UM, made, delta=0.02)
             self.assertAlmostEqual(test.fit_hz, test.frequency_hz, delta=0.01 * test.frequency_hz)
-        self.assertIn("fast enough", printed.getvalue())
+        self.assertIn("no loss seen", printed.getvalue())
         self.assertEqual(self.stage.position, start)
         self.assertIsNone(self.stage.dither)
 
@@ -65,7 +65,7 @@ class DitherTest(unittest.TestCase):
         self.setup.dither_bandwidth_hz = 30.0
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             dither_speed_test(self.stage, duration_s=2.0)
-        self.assertIn("too slow", printed.getvalue())
+        self.assertIn("falls behind", printed.getvalue())
 
     def test_speed_test_stops_if_not_in_um(self) -> None:
         class PercentStage(SimulatedStage):  # a controller that takes the waveform in % of the travel

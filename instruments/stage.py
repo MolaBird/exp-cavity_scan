@@ -143,8 +143,11 @@ class PiezoStage:
         center = self.position[index] if center_um is None else center_um
         dither = plan_dither(axis, center, amplitude_um, frequency_hz, sample_ms, self.travel)
         channel, api = self._channels[index], self._table_api()
-        for k, value in enumerate(dither_values(dither)):  # um in closed loop, as SetPosition
-            channel.SetLUTwaveSample(api.Int16(k), api.Decimal(value))
+        # Kinesis scales the samples as volts of the maximum output voltage, and in closed loop the
+        # controller takes that fraction of full scale as a fraction of the travel (seen on 26 Dec)
+        volts_per_um = _to_float(channel.GetMaxOutputVoltage()) / self.travel[index]
+        for k, value in enumerate(dither_values(dither)):
+            channel.SetLUTwaveSample(api.Int16(k), api.Decimal(value * volts_per_um))
         parameters = api.LUTWaveParameters()
         parameters.Mode = api.LUTWaveParameters.PiezoOutputLUTModes.Continuous
         parameters.CycleLength = api.Int16(dither.samples)
@@ -181,7 +184,7 @@ class PiezoStage:
 
     def record(self, axis: Axis, duration_s: float, *, poll_ms: int = 10) -> tuple[list[float], list[float]]:
         """Times [s] and positions [um] of `axis` from its sensor, as often as the controller reports
-        them; a reading is kept when it changed."""
+        them (every 100 ms, whatever the polling); a reading is kept when it changed."""
         channel = self._channels[Position._fields.index(axis)]
         channel.StopPolling()
         channel.StartPolling(poll_ms)

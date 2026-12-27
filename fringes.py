@@ -233,6 +233,7 @@ class DitherTest:
     frequency_hz: float  # as played
     asked_um: float  # amplitude
     spread_um: float  # amplitude from the spread of the readings: sqrt(2 (variance - variance at rest))
+    spread_error_um: float  # for readings at random phases of the sine
     fit_um: float  # of the best sine near the frequency played; low if the times of the readings are off
     fit_hz: float
     times_s: np.ndarray
@@ -240,9 +241,10 @@ class DitherTest:
 
 
 def fit_sine(times_s: np.ndarray, values: np.ndarray, frequency_hz: float) -> tuple[float, float, float, float]:
-    """Amplitude, frequency, phase and offset of the best sine within 10% of `frequency_hz`."""
+    """Amplitude, frequency, phase and offset of the best sine within 3% of `frequency_hz`: with a reading
+    every 100 ms, sines above 5 Hz have aliases further away that fit as well."""
     best = (np.inf, 0.0, 0.0, 0.0, 0.0)
-    for frequency in frequency_hz * np.linspace(0.9, 1.1, 401):
+    for frequency in frequency_hz * np.linspace(0.97, 1.03, 241):
         phase = 2 * np.pi * frequency * times_s
         design = np.c_[np.ones_like(times_s), np.sin(phase), np.cos(phase)]
         c, *_ = np.linalg.lstsq(design, values, rcond=None)
@@ -257,7 +259,7 @@ def dither_speed_test(
     *,
     amplitude_um: float = DITHER_UM,
     frequencies_hz: Sequence[float] = (2.0, 9.5, DITHER_HZ),
-    duration_s: float = 4.0,
+    duration_s: float = 10.0,
     sample_ms: int = 1,
     poll_ms: int = 10,
 ) -> list[DitherTest]:
@@ -265,8 +267,11 @@ def dither_speed_test(
     it make the motion asked for, and as much at the dither frequency as slowly?
 
     The amplitude comes from the spread of the readings, which does not need their exact times: a sine
-    read at random moments spreads by amplitude / sqrt(2). The slowest frequency also checks that the
-    controller takes the waveform in um: if not, the test stops there. The stage returns to its center.
+    read at random moments spreads by amplitude / sqrt(2). The controller reports a position every
+    100 ms, so 10 s give about 100 readings and the spread to about 3.5%; a sine fit, which needs their
+    times, comes closer. The slowest frequency also checks that the controller takes the waveform in um:
+    if not, the test stops there. The stage returns to its center. The fringes themselves check the
+    amplitude to 1%: `height_scan(..., dither_um=DITHER_UM)` must come out flat.
     """
     center = getattr(stage.position, Z_STAGE)
     _, rest = stage.record(Z_STAGE, 1.0, poll_ms=poll_ms)
@@ -281,8 +286,9 @@ def dither_speed_test(
             if len(positions) < 10:
                 raise RuntimeError(f"Only {len(positions)} different readings in {duration_s} s: no motion seen")
             spread = float(np.sqrt(max(2 * (positions.var() - noise), 0.0)))
+            error = spread * 0.35 / np.sqrt(len(positions))  # sqrt(var(sin^2)) / (2 mean(sin^2)) per reading
             fit_um, fit_hz, _, _ = fit_sine(times, positions, dither.frequency_hz)
-            tests.append(DitherTest(dither.frequency_hz, amplitude_um, spread, fit_um, fit_hz, times, positions))
+            tests.append(DitherTest(dither.frequency_hz, amplitude_um, spread, error, fit_um, fit_hz, times, positions))
             if not tests[1:] and (abs(positions.mean() - center) > 0.2 or not 0.7 < spread / amplitude_um < 1.3):
                 raise RuntimeError(
                     f"At {dither.frequency_hz:.1f} Hz the stage moved around {positions.mean():.3f} ± {spread:.3f} um "
@@ -299,14 +305,22 @@ def _report_dither(tests: list[DitherTest], center_um: float) -> None:
     print(f"Chip z (stage {Z_STAGE}) shaken around {center_um:.3f} um; a new reading every {1000 * np.median(gaps):.0f} ms")
     for test in tests:
         print(
-            f"  {test.frequency_hz:5.1f} Hz: ±{test.spread_um:.3f} um from the spread ({100 * test.spread_um / test.asked_um:.0f}% "
-            f"of ±{test.asked_um:.3f}), sine fit ±{test.fit_um:.3f} um at {test.fit_hz:.2f} Hz, {len(test.times_s)} readings"
+            f"  {test.frequency_hz:5.1f} Hz: ±{test.spread_um:.3f} ± {test.spread_error_um:.3f} um from the spread "
+            f"({100 * test.spread_um / test.asked_um:.0f}% of ±{test.asked_um:.3f}), ±{test.fit_um:.3f} um from a sine "
+            f"fit at {test.fit_hz:.2f} Hz, {len(test.times_s)} readings"
         )
     if len(tests) > 1:
-        ratio = tests[-1].spread_um / tests[0].spread_um
-        verdict = "fast enough" if ratio > 0.97 else "too slow: lower dither_hz, or raise dither_um by the ratio"
-        print(f"At {tests[-1].frequency_hz:.1f} Hz the stage makes {100 * ratio:.0f}% of the motion at {tests[0].frequency_hz:.1f} Hz: "
-              f"{verdict} (the cure needs the amplitude within 3%)")  # fmt: skip
+        slow, fast = tests[0], tests[-1]
+        spread = fast.spread_um / slow.spread_um
+        error = spread * np.hypot(fast.spread_error_um / fast.spread_um, slow.spread_error_um / slow.spread_um)
+        fit = fast.fit_um / slow.fit_um
+        verdict = (
+            "no loss seen: the stage keeps up. The z scan with dither_um=DITHER_UM checks the amplitude to 1%"
+            if min(spread + 2 * error, fit) > 0.97 else
+            "the stage falls behind: lower dither_hz, or raise dither_um by this ratio"
+        )  # fmt: skip
+        print(f"At {fast.frequency_hz:.1f} Hz the stage makes {100 * spread:.0f} ± {100 * error:.0f}% (spread) and "
+              f"{100 * fit:.1f}% (sine fit) of the motion at {slow.frequency_hz:.1f} Hz: {verdict}")  # fmt: skip
     figure, axes = new_figure(len(tests), width=4.2 * len(tests), height=3.6)
     fine = np.linspace(0, 1, 200)
     for panel, test in zip(axes, tests):
