@@ -94,6 +94,22 @@ class FringesTest(unittest.TestCase):
         np.testing.assert_allclose(self.setup.position, center)
         self.assertEqual(len({point.stage_z_um for point in scan.points}), 1)
 
+    def test_a_failed_way_back_keeps_the_center(self) -> None:
+        scan = ThreeHeightScan(self.lockin, self.stage, SETTINGS, store=self.store, show=False)
+        scan.read_point()
+        center, move_to = scan.center, self.stage.move_to
+
+        def stuck(target: Position) -> None:
+            if target == center and self.stage.position != center._replace(x=center.x - HEIGHT_STEP_UM):
+                raise TimeoutError("did not settle")
+            move_to(target)
+
+        with mock.patch.object(self.stage, "move_to", stuck), self.assertRaises(TimeoutError):
+            scan.read_point()
+        self.assertNotEqual(self.stage.position, center)
+        scan.read_point()
+        self.assertEqual((scan.center, self.stage.position), (center, center))
+
     def test_alignment_during_a_scan_is_kept(self) -> None:
         scan = ThreeHeightScan(self.lockin, self.stage, SETTINGS, store=self.store, show=False)
         scan.read_point()

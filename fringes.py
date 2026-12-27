@@ -82,6 +82,7 @@ class ThreeHeightScan(ManualScan):
         super().__init__(lockin, stage, settings, store=store, show=False)
         self.step_um = step_um
         self.center: Position | None = None
+        self._returned = True  # False if the way back to the center failed: the stage is then off it
         title = settings.entry_name + " (simulated)" * self.simulated
         self.plot = HeightsPlot(
             title=title, signal_label=settings.signal[1], unit=lockin.settings.unit, show=False
@@ -92,10 +93,11 @@ class ThreeHeightScan(ManualScan):
 
     def _read(self) -> HeightsPoint:
         # One center for all points. The position the stage reads is up to 19 nm off the target it holds,
-        # so going back to a fresh reading would walk it away; only a real move (alignment) sets a new one
+        # so going back to a fresh reading would walk it away; only a move from outside (alignment) sets a new one
         here = self.stage.position
-        if self.center is None or np.abs(np.subtract(here, self.center)).max() > 0.1:
+        if self.center is None or (self._returned and np.abs(np.subtract(here, self.center)).max() > 0.1):
             self.center = here
+        self._returned = False
         readings, monitors, heights = [], [], []
         try:
             for offset in (-self.step_um, 0.0, self.step_um):
@@ -110,6 +112,7 @@ class ThreeHeightScan(ManualScan):
                 heights.append(getattr(self.stage.position, Z_STAGE))
         finally:
             self.stage.move_to(self.center)
+            self._returned = True
         average = combine(readings)
         return HeightsPoint(
             **self._current(np.concatenate(monitors)),
