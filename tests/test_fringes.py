@@ -9,7 +9,7 @@ from pathlib import Path
 import datman as dm
 import numpy as np
 
-from fringes import combine, fit_fringes, height_scan
+from fringes import HEIGHT_STEP_UM, PERIOD_UM, combine, fit_fringes, height_scan
 from instruments.lockin import LockInSettings, Reading
 from instruments.simulated import SimulatedStage, VirtualSetup, simulated_instruments
 from instruments.stage import Position
@@ -42,7 +42,7 @@ class FringesTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             scan = height_scan(self.lockin, self.stage, sample="chip A/3", store=self.store)
         self.assertEqual(self.stage.position, start)
-        self.assertAlmostEqual(scan.fit["period_um"], 1.57, places=1)
+        self.assertAlmostEqual(scan.fit["period_um"], PERIOD_UM, places=1)
         self.assertAlmostEqual(scan.fit["amplitude"], 0.05, places=2)
         self.assertLess(scan.fit_combined["amplitude"], 0.005)
         self.assertIn(scan.entry.id, printed.getvalue())
@@ -50,7 +50,7 @@ class FringesTest(unittest.TestCase):
         self.assertEqual(scan.entry.tags, ("fringes", "height-scan", "simulated"))
 
     def test_manual_scan_at_three_heights(self) -> None:
-        settings = ManualSettings(sample="chip A/3", height_step_um=0.78)
+        settings = ManualSettings(sample="chip A/3", height_step_um=HEIGHT_STEP_UM)
         manual = ManualScan(self.lockin, self.stage, settings, store=self.store, show=False)
         start = self.stage.position
         for frequency in np.linspace(195, 195.012, 16):  # 2.5 fringes
@@ -84,11 +84,11 @@ class FringesTest(unittest.TestCase):
         self.assertEqual(len(heights), 1)  # the middle height is the same for every point
 
     def test_needs_stage_and_lockin(self) -> None:
-        settings = ManualSettings(sample="chip A/3", height_step_um=0.78)
+        settings = ManualSettings(sample="chip A/3", height_step_um=HEIGHT_STEP_UM)
         with self.assertRaises(ValueError):
             ManualScan(self.lockin, None, settings, store=self.store, show=False)
         with self.assertRaises(ValueError):
-            ManualSettings(sample="chip A/3", height_step_um=0.78, use_lockin=False)
+            ManualSettings(sample="chip A/3", height_step_um=HEIGHT_STEP_UM, use_lockin=False)
 
 
 if __name__ == "__main__":

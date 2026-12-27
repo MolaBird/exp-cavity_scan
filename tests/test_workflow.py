@@ -61,6 +61,70 @@ def fake_stage(*volts: float) -> PiezoStage:
     return stage
 
 
+class TableChannel(FakeChannel):
+    """A channel that also takes a waveform table and positions."""
+
+    def __init__(self, volts: float, position: float) -> None:
+        super().__init__(volts)
+        self.position, self.table, self.parameters = position, {}, None
+
+    def SetLUTwaveSample(self, index: int, value: float) -> None:
+        self.table[index] = value
+
+    def SetLUTwaveParams(self, parameters: object) -> None:
+        self.parameters = parameters
+
+    def StartLUTwave(self) -> None:
+        self.log.append("start")
+
+    def StopLUTwave(self) -> None:
+        self.log.append("stop")
+
+    def SetPosition(self, value: float) -> None:
+        self.position = value
+        self.log.append(("position", value))
+
+    def GetPosition(self) -> float:
+        return self.position
+
+
+class FakeTableParameters:
+    PiezoOutputLUTModes = SimpleNamespace(Continuous="continuous")
+
+
+class StageDitherTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.stage = fake_stage()
+        self.stage._api = SimpleNamespace(
+            Decimal=float, Int16=int, UInt32=int, LUTWaveParameters=FakeTableParameters, OpenLoop="open loop"
+        )
+        self.stage._channels = [TableChannel(30.0, 9.0), TableChannel(30.0, 10.0), TableChannel(30.0, 11.0)]
+        self.stage.travel = Position(20.0, 20.0, 20.0)
+        self.stage._tolerance_um, self.stage._timeout_s = 0.05, 1.0
+
+    def test_table_in_um_around_the_position(self) -> None:
+        dither = self.stage.start_dither("x", 0.57, 19.0)
+        channel = self.stage._channels[0]
+        self.assertEqual(sorted(channel.table), list(range(53)))
+        self.assertEqual(channel.table[0], 9.0)
+        self.assertAlmostEqual(max(channel.table.values()), 9.57, places=3)
+        self.assertEqual((channel.parameters.CycleLength, channel.parameters.LUTValDelay), (53, 1))
+        self.assertEqual(channel.parameters.Mode, "continuous")
+        self.assertEqual(channel.log, ["start"])
+        self.assertEqual(self.stage.dither, dither)
+        self.stage.stop_dither()
+        self.assertEqual(channel.log[1:], ["stop", ("position", 9.0)])
+        self.assertIsNone(self.stage.dither)
+        self.assertEqual([c.log for c in self.stage._channels[1:]], [[], []])
+
+    def test_close_stops_it_first(self) -> None:
+        self.stage.start_dither("x", 0.57, 19.0)
+        channel = self.stage._channels[0]
+        self.stage.close()
+        self.assertLess(channel.log.index("stop"), channel.log.index("open loop"))
+        self.assertIsNone(self.stage.dither)
+
+
 class StageCloseTest(unittest.TestCase):
     def test_close_ramps_voltages_to_zero(self) -> None:
         stage = fake_stage(73.0, 0.0, 30.0)
