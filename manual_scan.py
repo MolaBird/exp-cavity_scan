@@ -17,9 +17,8 @@ import ipywidgets as widgets
 import numpy as np
 from IPython.display import Image, display
 
-from fringes import DITHER_HZ, Z_STAGE, at_heights, combine
 from instruments.lockin import MFLI, LockIn, Reading, average_samples
-from instruments.stage import Dither, Position, Stage
+from instruments.stage import Stage
 import plotting  # plotting.SIGNAL is looked up when used, so a reload in any order works
 from plotting import ManualScanPlot, shown_width, si
 from storage import TABLE, attach, timestamp
@@ -38,22 +37,10 @@ class ManualSettings:
     use_lockin: bool = True  # False: average of the voltage input itself, like a DAQ
     average_time_s: float = 1.0  # for both the signal and the laser current
     monitor_ma_per_v: float = -100.0  # current monitor on Aux Input 1
-    # Two cures for the fringes of the objective's stray beam (fringes.py), one at a time.
-    # Above 0: every point is read at chip z - step, z and z + step (stage x) and X and Y are
-    # averaged 1:2:1 (0.75: fringes.HEIGHT_STEP_UM); each point takes three lock-in readings
-    height_step_um: float = 0.0
-    # Above 0: chip z is shaken as a sine of this amplitude while every point is read, at no cost
-    # in time (0.57: fringes.DITHER_UM, once dither_speed_test has shown the stage follows)
-    dither_um: float = 0.0
-    dither_hz: float = DITHER_HZ
 
     def __post_init__(self) -> None:
         if self.average_time_s <= 0:
             raise ValueError("average_time_s must be positive")
-        if self.height_step_um < 0 or (self.height_step_um and not self.use_lockin):
-            raise ValueError("height_step_um must be 0 or positive, and needs use_lockin=True")
-        if self.dither_um < 0 or (self.dither_um and self.height_step_um):
-            raise ValueError("dither_um must be 0 or positive, and not with height_step_um")
         if not self.use_lockin and self.average_time_s > MAX_VOLTAGE_AVERAGE_S:
             raise ValueError(
                 f"average_time_s can be at most {MAX_VOLTAGE_AVERAGE_S:.1f} s without the lock-in"
@@ -90,16 +77,6 @@ class LockInPoint(ManualPoint):
 
 
 @dataclass(frozen=True)
-class HeightsPoint(LockInPoint):
-    """X, Y and R of the 1:2:1 average over three heights; R of each height as well."""
-
-    r_minus: float  # at chip z - step
-    r_center: float  # at chip z: what a reading without the cure gives
-    r_plus: float
-    stage_z_um: float  # stage position along chip z, at the middle height
-
-
-@dataclass(frozen=True)
 class VoltagePoint(ManualPoint):
     voltage_v: float
     voltage_std_v: float  # spread of the samples, not the error of the mean
@@ -122,13 +99,9 @@ class ManualScan:
         self.lockin, self.stage, self.settings = lockin, stage, settings
         self.points: list[LockInPoint | VoltagePoint] = []
         self.draft: dm.Draft | None = None  # started with the first point
-        self.center: Position | None = None  # of the three heights: the stage position at the first point
-        self.dither: Dither | None = None  # as played, once started
         self.entry: dm.Entry | None = None
         self.finished = False
         self.simulated = bool(lockin.describe()["simulated"])
-        if (settings.height_step_um or settings.dither_um) and stage is None:
-            raise ValueError("height_step_um and dither_um need the stage: connect it in the Connect cell")
         self._store = store if store is not None else dm.store()
         self._started, self._clock = timestamp(), time.monotonic()
         self.plot = new_plot(settings, lockin.settings.unit, note=" (simulated)" if self.simulated else "")
@@ -152,7 +125,7 @@ class ManualScan:
         point = self._read()
         self._save(point)
         signal, _ = self.settings.signal
-        self.plot.add(point.current_ma, getattr(point, signal), getattr(point, "r_center", None))
+        self.plot.add(point.current_ma, getattr(point, signal))
         return point
 
     def finish(self) -> dm.Entry | None:
@@ -160,8 +133,6 @@ class ManualScan:
         if self.finished:
             return self.entry
         self.finished = self._read_button.disabled = self._finish_button.disabled = True
-        if self.dither is not None and self.stage.dither is not None:
-            self.stage.stop_dither()
         if self.draft is None:
             self._status.value = "Finished without points: nothing saved"
             return None
@@ -193,8 +164,6 @@ class ManualScan:
             signal, label = self.settings.signal
             value = si(getattr(point, signal), self.lockin.settings.unit)
             last = f"{point.current_ma:.3f} mA, {label} = {value}"
-            if isinstance(point, HeightsPoint):
-                last += f" (at z alone {si(point.r_center, self.lockin.settings.unit)})"
             message = f"{len(self.points)} points. Last: {last}"
             if point.overload:
                 message += ", INPUT OVERLOAD"
@@ -208,10 +177,6 @@ class ManualScan:
 
     def _read(self) -> LockInPoint | VoltagePoint:
         average_s = self.settings.average_time_s
-        if self.settings.height_step_um:
-            return self._read_heights()
-        if self.settings.dither_um:
-            self._keep_dithering()
         if self.settings.use_lockin:
             if self.simulated:
                 reading, monitor = self._simulated_read()
@@ -239,44 +204,6 @@ class ManualScan:
             input_range_v=self.lockin.settings.input_range,
             overload=int(not self.simulated and self.lockin._overloaded()),
         )
-
-    def _read_heights(self) -> HeightsPoint:
-        """Three lock-in readings, at chip z - step, z and z + step, and their 1:2:1 average."""
-        if self.simulated:
-            read = self._simulated_read
-        else:
-            read = lambda: read_lockin(self.lockin, self.settings.average_time_s)  # noqa: E731
-        if self.center is None:
-            self.center = self.stage.position
-        heights = at_heights(self.stage, self.settings.height_step_um, read, self.center)
-        readings = [reading for _, (reading, _) in heights]
-        reading = combine(readings)
-        return HeightsPoint(
-            **self._current(np.concatenate([monitor for _, (_, monitor) in heights])),
-            x=reading.x,
-            y=reading.y,
-            r=reading.r,
-            phase_deg=reading.phase_deg,
-            r_std=reading.r_std,
-            reference_hz=reading.reference_hz,
-            overload=int(reading.overload),
-            r_minus=readings[0].r,
-            r_center=readings[1].r,
-            r_plus=readings[2].r,
-            stage_z_um=heights[1][0],
-        )
-
-    def _keep_dithering(self) -> None:
-        """Start the dither around where the stage is, or again if a move (alignment) stopped it.
-
-        Reading the lock-in waits for it to settle first, which also lets the sine run in.
-        """
-        running = self.stage.dither
-        if running is None or running != self.dither:  # stopped, or another one (a test) runs
-            center = running.center_um if running is not None else None
-            self.dither = self.stage.start_dither(
-                Z_STAGE, self.settings.dither_um, self.settings.dither_hz, center_um=center
-            )
 
     def _simulated_read(self) -> tuple[Reading, np.ndarray]:
         """The simulated lock-in, while the knob turns 0.5 mA per point from 20 mA."""
@@ -322,20 +249,10 @@ class ManualScan:
                 ),
                 "monitor_ma_per_v": settings.monitor_ma_per_v,
                 "average_time_s": settings.average_time_s,
-                "height_step_um": settings.height_step_um,
-                "dither_um": settings.dither_um,
-                "heights": (
-                    f"X and Y averaged 1:2:1 over chip z - step, z, z + step (stage {Z_STAGE}); "
-                    "R of each height in r_minus, r_center, r_plus"
-                    if settings.height_step_um
-                    else "one height"
-                ),
             },
             "lockin": asdict(lockin.settings),
             "signal_unit": f"{lockin.settings.unit} rms" if settings.use_lockin else "V",
             "stage_position_um": stage.position._asdict() if stage else None,
-            "height_center_um": self.center._asdict() if self.center else None,  # held for every point
-            "dither": self.dither._asdict() | {"axis": f"chip z (stage {Z_STAGE})"} if self.dither else None,
             "instruments": devices,
             "points": len(self.points),
             "overloaded_points": sum(point.overload for point in self.points),
@@ -351,8 +268,6 @@ def resume_or_start(
     """
     if isinstance(previous, ManualScan) and not previous.finished and previous.points:
         if previous.lockin is not lockin or previous.stage is not stage:  # reconnected since
-            if previous.stage is not stage:
-                previous.center = None  # closing the stage zeroed it: start from where it is now
             previous.lockin, previous.stage = lockin, stage
             if not previous.settings.use_lockin and not previous.simulated:
                 set_up_voltage_input(lockin, previous.settings.average_time_s)
@@ -369,8 +284,7 @@ def resume_or_start(
 def new_plot(settings: ManualSettings, unit: str, *, note: str = "", show: bool = False) -> ManualScanPlot:
     """The plot of a manual scan, titled with the name of its entry and `note`."""
     _, label = settings.signal
-    labels = ("1:2:1 over three heights", "at the middle height alone") if settings.height_step_um else None
-    return ManualScanPlot(title=settings.entry_name + note, signal_label=label, unit=unit, show=show, labels=labels)
+    return ManualScanPlot(title=settings.entry_name + note, signal_label=label, unit=unit, show=show)
 
 
 def fake_points(

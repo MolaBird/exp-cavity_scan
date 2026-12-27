@@ -1,8 +1,11 @@
 # Photonic crystal cavity scan
 
 Aligns a photonic crystal cavity with a piezo stage, then records its spectrum with a tunable
-laser and a lock-in amplifier. Open `cavity_scan.ipynb` and run it from top to bottom. It starts
-with simulated instruments; set `SIMULATE = False` in the Connect cell to use the hardware.
+laser and a lock-in amplifier. Open `manual_scan.ipynb` and run it from top to bottom. Set
+`SIMULATE = True` in the Connect cell to try it without the hardware.
+
+New methods are tried in a module and a dated notebook of their own, which use the core modules
+without changing them. They move into the core once they are proven.
 
 ## Setup
 
@@ -16,21 +19,25 @@ with simulated instruments; set `SIMULATE = False` in the Connect cell to use th
 
 | File | Purpose |
 |---|---|
-| `cavity_scan.ipynb` | The workflow |
+| `manual_scan.ipynb` | The standard workflow: connect, align, manual scan |
 | `instruments/stage.py` | BPC303 + MAX311D |
 | `instruments/lockin.py` | MFLI |
-| `instruments/laser.py` | Interface for the tunable laser, which still needs a driver |
-| `instruments/discovery.py` | Lists connected devices and serial numbers |
 | `instruments/simulated.py` | Simulated version of every instrument |
 | `alignment.py` | Signal optimization: walks the chip axes y, x, z in turn, as by hand |
 | `live_signal.py` | Live signal with its distribution; keeps the trace if asked |
-| `fringes.py` | The fringes of the objective's stray beam: scan along chip z, and two cures, the 1:2:1 average over three heights and the dither of chip z (with its speed test) |
-| `scan.py` | Cavity scan |
+| `scan.py` | Cavity scan with a tunable laser, which still needs a driver |
 | `manual_scan.py` | Manual scan, with the laser current set by hand, until the laser has a driver |
 | `storage.py` | Reading the data of an entry, writing rows as they arrive, attaching files |
 | `plotting.py` | Plots and their look: fonts, ticks, colors. Live plots draw in a thread of their own |
 | `scripts/` | One-off jobs, such as the import of the data taken before datman |
 | `tests/` | Hardware-free tests: `python -m unittest` |
+
+In test:
+
+| File | Purpose |
+|---|---|
+| `fringes_2026-12-27.ipynb` | Fringes with and without polarizer, and read at three heights |
+| `fringes.py` | Contrast of the fringes in manual scans; the manual scan at three heights, whose entries keep R of each height in `r_minus`, `r_center`, `r_plus` and the 1:2:1 average in `x`, `y`, `r` |
 
 ## Data
 
@@ -45,11 +52,6 @@ notebook that made it.
 - **Manual scan** (`ManualScan`): tagged `manual-scan`. Its name is set by `name` in
   `ManualSettings`, or made from the sample, and is also the title of its plot. "Finish" seals it;
   rerunning the cell continues an unfinished run.
-- **Fringes along chip z** (`height_scan`): tagged `height-scan` and `fringes`; R at a fixed current
-  against chip z, with the period and amplitude of the fringes, and what the 1:2:1 average leaves, in
-  its metadata. A manual scan with `height_step_um` keeps R of each height in `r_minus`, `r_center`,
-  `r_plus`, and their 1:2:1 average in `x`, `y`, `r`. With `dither_um` (either), chip z was shaken
-  while reading: `meta["dither"]` holds the sine as played, the scan is also tagged `dither`.
 - **Live signal** (`signal_trace.save(...)`): tagged `live-signal`, only when saved. Its metadata
   holds the mean and std of the range chosen.
 - **Extra files** (`attach`, `manual.attach`): files or a screenshot from the clipboard. An

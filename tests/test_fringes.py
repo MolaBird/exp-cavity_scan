@@ -1,20 +1,44 @@
-"""Fringes of a simulated stray beam, and the 1:2:1 average over three heights that cancels them."""
+"""Fringes of a simulated stray beam: their contrast, and the 1:2:1 average over three heights."""
 
 import contextlib
 import io
 import tempfile
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
+from unittest import mock
 
 import datman as dm
 import numpy as np
 
-from fringes import HEIGHT_STEP_UM, PERIOD_UM, combine, fit_fringes, height_scan
+from fringes import HEIGHT_STEP_UM, ThreeHeightScan, combine, compare_fringes, fit_contrast, resume_or_start_heights
 from instruments.lockin import LockInSettings, Reading
 from instruments.simulated import SimulatedStage, VirtualSetup, simulated_instruments
 from instruments.stage import Position
 from manual_scan import ManualScan, ManualSettings
 from storage import read_table
+
+PERIOD_UM, PATH_CM = 1.49, 6.25
+OFF_TARGET = (0.0186, -0.0067, 0.0079)  # what the real stage reads beside the target it holds
+SETTINGS = ManualSettings(sample="chip A/3")
+
+
+@dataclass
+class StraySetup(VirtualSetup):
+    """The virtual setup with a stray beam that misses the chip."""
+
+    contrast: float = 0.1
+    wavenumber: float = 0.0  # 1/cm, from an arbitrary zero
+
+    def signal(self) -> float:
+        cycles = self.wavenumber * PATH_CM + self.position.x / PERIOD_UM
+        return super().signal() * (1 + self.contrast * np.cos(2 * np.pi * cycles))
+
+
+class OffTargetStage(SimulatedStage):
+    @property
+    def position(self) -> Position:
+        return Position(*np.add(self._setup.position, OFF_TARGET))
 
 
 class FringesTest(unittest.TestCase):
@@ -22,73 +46,74 @@ class FringesTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.store = dm.Store(Path(folder.name), project="test", author="tester").init()
-        self.setup = VirtualSetup(time_scale=0.0, position=VirtualSetup().optimum, noise_v=2e-6)
-        self.setup.stray_v = (0.05 / 2) ** 2 * self.setup.signal()  # fringes of 5%
+        self.setup = StraySetup(time_scale=0.0, position=VirtualSetup().optimum, noise_v=2e-6)
         self.stage, self.lockin, _ = simulated_instruments(self.setup)
         self.lockin.configure(LockInSettings())
+
+    def scan(self, kind: type[ManualScan], points: int = 26) -> ManualScan:
+        """55 to 60 mA, with the current that the simulated knob does not have."""
+        scan = kind(self.lockin, self.stage, SETTINGS, store=self.store, show=False)
+        for current in np.linspace(55, 60, points):
+            self.setup.wavenumber = -0.13573 * (current - 80) - 0.000413 * (current - 80) ** 2
+            read = lambda: (self.lockin.read(1.0), np.array([current / -100]))  # noqa: B023, E731
+            with mock.patch.object(scan, "_simulated_read", read):
+                scan.read_point()
+        with contextlib.redirect_stdout(io.StringIO()):
+            scan.finish()
+        return scan
 
     def test_weights(self) -> None:
         readings = [Reading(x, 0.0, 0.1, 600.0, False) for x in (1.0, 2.0, 5.0)]
         self.assertAlmostEqual(combine(readings).x, 2.5)
 
-    def test_fit_finds_period_and_amplitude(self) -> None:
-        z = np.linspace(-2, 2, 41)
-        fit = fit_fringes(z, 100 * (1 + 0.01 * z + 0.03 * np.cos(2 * np.pi * z / 1.6 + 1)))
-        self.assertAlmostEqual(fit["period_um"], 1.6, places=2)
-        self.assertAlmostEqual(fit["amplitude"], 0.03, places=3)
+    def test_contrast_of_a_plain_scan(self) -> None:
+        table = read_table(self.scan(ManualScan).entry)
+        fit = fit_contrast(table["current_ma"], table["r"], (55, 60))
+        self.assertAlmostEqual(fit.contrast, 0.1, places=2)
+        self.assertAlmostEqual(fit.path_cm, PATH_CM, places=1)
+        self.assertAlmostEqual(fit.stray / fit.signal, 0.05**2, places=4)
+        with self.assertRaises(ValueError):
+            fit_contrast(table["current_ma"], table["r"], (20, 30))
 
-    def test_height_scan(self) -> None:
+    def test_three_heights_cancel_the_fringes(self) -> None:
         start = self.stage.position
-        with contextlib.redirect_stdout(io.StringIO()) as printed:
-            scan = height_scan(self.lockin, self.stage, sample="chip A/3", store=self.store)
+        scan = self.scan(ThreeHeightScan)
         self.assertEqual(self.stage.position, start)
-        self.assertAlmostEqual(scan.fit["period_um"], PERIOD_UM, places=1)
-        self.assertAlmostEqual(scan.fit["amplitude"], 0.05, places=2)
-        self.assertLess(scan.fit_combined["amplitude"], 0.005)
-        self.assertIn(scan.entry.id, printed.getvalue())
-        self.assertEqual(len(read_table(scan.entry, "height_scan.csv")), 31)
-        self.assertEqual(scan.entry.tags, ("fringes", "height-scan", "simulated"))
-
-    def test_manual_scan_at_three_heights(self) -> None:
-        settings = ManualSettings(sample="chip A/3", height_step_um=HEIGHT_STEP_UM)
-        manual = ManualScan(self.lockin, self.stage, settings, store=self.store, show=False)
-        start = self.stage.position
-        for frequency in np.linspace(195, 195.012, 16):  # 2.5 fringes
-            self.setup.frequency_thz = frequency
-            manual.read_point()
-        self.assertEqual(self.stage.position, start)
-        with contextlib.redirect_stdout(io.StringIO()):
-            table = read_table(manual.finish())
-        resonance = 1 / (1 + (2e3 * (np.linspace(195, 195.012, 16) - 195) / 5) ** 2) + 0.1
-        alone, cured = (table[key] / resonance for key in ("r_center", "r"))
-        self.assertGreater(alone.std() / alone.mean(), 0.02)
-        self.assertLess(cured.std() / cured.mean(), 0.003)
+        with contextlib.redirect_stdout(io.StringIO()) as printed, mock.patch("fringes.display"):
+            middle, average = compare_fringes([None, scan]).values()
+        self.assertAlmostEqual(middle.contrast, 0.1, places=2)
+        self.assertLess(average.contrast, 0.005)
+        self.assertIn("middle height", printed.getvalue())
+        self.assertEqual(scan.entry.meta["scan"]["height_step_um"], HEIGHT_STEP_UM)
+        self.assertEqual(len(scan.plot.middle), len(scan.points))
 
     def test_stage_does_not_walk_away(self) -> None:
-        """The real stage reads a few nm off the target it holds; returning to a fresh reading after every
-        point would walk it away by that much per point."""
+        self.stage = OffTargetStage(self.setup)
+        center = self.stage.position
+        scan = self.scan(ThreeHeightScan, points=20)
+        np.testing.assert_allclose(self.setup.position, center)
+        self.assertEqual(len({point.stage_z_um for point in scan.points}), 1)
 
-        class OffsetStage(SimulatedStage):
-            @property
-            def position(self) -> Position:
-                return Position(*(a + b for a, b in zip(self._setup.position, (0.0186, -0.0067, 0.0079))))
+    def test_alignment_during_a_scan_is_kept(self) -> None:
+        scan = ThreeHeightScan(self.lockin, self.stage, SETTINGS, store=self.store, show=False)
+        scan.read_point()
+        aligned = self.stage.position._replace(y=9.5)
+        self.stage.move_to(aligned)
+        scan.read_point()
+        self.assertEqual(self.stage.position, aligned)
 
-        stage = OffsetStage(self.setup)
-        start = self.setup.position  # the target the stage holds
-        settings = ManualSettings(sample="chip A/3", height_step_um=0.75)
-        manual = ManualScan(self.lockin, stage, settings, store=self.store, show=False)
-        for _ in range(20):
-            manual.read_point()
-        np.testing.assert_allclose(self.setup.position, Position(*(a + b for a, b in zip(start, (0.0186, -0.0067, 0.0079)))))
-        heights = {point.stage_z_um for point in manual.points}
-        self.assertEqual(len(heights), 1)  # the middle height is the same for every point
+    def test_rerunning_the_cell_continues(self) -> None:
+        scan = ThreeHeightScan(self.lockin, self.stage, SETTINGS, store=self.store, show=False)
+        scan.read_point()
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch("manual_scan.display"):
+            self.assertIs(resume_or_start_heights(scan, self.lockin, self.stage, SETTINGS), scan)
 
     def test_needs_stage_and_lockin(self) -> None:
-        settings = ManualSettings(sample="chip A/3", height_step_um=HEIGHT_STEP_UM)
         with self.assertRaises(ValueError):
-            ManualScan(self.lockin, None, settings, store=self.store, show=False)
+            ThreeHeightScan(self.lockin, None, SETTINGS, store=self.store, show=False)
+        without_lockin = ManualSettings(sample="chip A/3", use_lockin=False)
         with self.assertRaises(ValueError):
-            ManualSettings(sample="chip A/3", height_step_um=HEIGHT_STEP_UM, use_lockin=False)
+            ThreeHeightScan(self.lockin, self.stage, without_lockin, store=self.store, show=False)
 
 
 if __name__ == "__main__":

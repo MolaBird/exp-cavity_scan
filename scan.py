@@ -3,15 +3,29 @@
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, fields
-from typing import Any
+from typing import Any, Protocol
 
 import datman as dm
 import numpy as np
 
-from instruments.laser import TunableLaser
 from instruments.lockin import LockIn
 from instruments.stage import Stage
 from storage import TABLE, csv_rows, timestamp
+
+
+class TunableLaser(Protocol):
+    """What a laser driver must offer. The real laser is not chosen yet."""
+
+    frequency_range_thz: tuple[float, float]
+
+    @property
+    def frequency_thz(self) -> float:
+        """Actual frequency: measured if the laser can, otherwise the setpoint."""
+    def set_frequency(self, frequency_thz: float) -> None:
+        """Tune and block until the output is stable."""
+    def describe(self) -> dict[str, Any]:
+        """Return the keys "model", "id" and "simulated" for the metadata."""
+    def close(self) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -99,7 +113,7 @@ def run_scan(
     draft instead (`datman drafts`). Simulated scans are tagged "simulated" and hidden.
     """
     if laser is None:
-        raise ValueError("No laser connected: add a driver in instruments/laser.py")
+        raise ValueError("No laser connected: it needs a driver with the methods of TunableLaser")
     low, high = laser.frequency_range_thz
     if not all(low <= f <= high for f in (settings.start_thz, settings.stop_thz)):
         raise ValueError(f"The scan exceeds the laser range of {low}-{high} THz")
