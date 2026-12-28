@@ -36,8 +36,9 @@ In test:
 
 | File | Purpose |
 |---|---|
-| `fringes_2026-12-27.ipynb` | Fringes with and without polarizer, and read at three heights |
+| `2026-12-27_fringes.ipynb` | Fringes with and without polarizer, read at three heights, and with the dither |
 | `fringes.py` | Contrast of the fringes in manual scans; the manual scan at three heights, whose entries keep R of each height in `r_minus`, `r_center`, `r_plus` and the 1:2:1 average in `x`, `y`, `r` |
+| `dither.py` | Chip z shaken by ±0.57 µm at 18 Hz during each reading, by the piezo controller's own waveform in closed loop, so that the fringes average away: the manual scan with it (the dither is in `scan.dither` of the entry), a check of the motion, and the scan along chip z that shows the fringes plain and shaken (`z_scan.csv`) |
 
 ## Data
 

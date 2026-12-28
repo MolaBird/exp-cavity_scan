@@ -8,7 +8,7 @@ every 1.49 um (measured on 26 Dec), and hardly changes the signal.
 - `compare_fringes`: contrast of the fringes in any manual scans, and the stray beam it takes.
 - `ThreeHeightScan`: a manual scan that reads every point at chip z - P/2, z and z + P/2 and averages
   X and Y 1:2:1, which cancels the fringes.
-- Dithering chip z instead, and the scan along chip z, are in commit cd672c8.
+- Dithering chip z instead, and the scan along chip z, are in `dither.py`.
 """
 
 from collections.abc import Iterable, Sequence
@@ -47,14 +47,23 @@ class HeightsPoint(LockInPoint):
 
 
 class HeightsPlot(ManualScanPlot):
-    """The 1:2:1 average, and in gray the middle height alone: the plain scan, taken at the same time."""
+    """The 1:2:1 average, and in gray the middle height alone: the plain scan, taken at the same time.
+    With other `labels` and `x_label`, any cured curve beside its plain one."""
 
-    def __init__(self, **options: Any) -> None:
+    def __init__(
+        self,
+        *,
+        labels: tuple[str, str] = ("1:2:1 over three heights", "middle height alone"),
+        x_label: str | None = None,
+        **options: Any,
+    ) -> None:
         super().__init__(**options)
         self.middle: list[tuple[float, float]] = []  # current, R at the middle height
         self._middle = plot_points(self.axes[0], [], [], color="black")
-        self._line.set_label("1:2:1 over three heights")
-        self._middle.set_label("middle height alone")
+        self._line.set_label(labels[0])
+        self._middle.set_label(labels[1])
+        if x_label:
+            self.axes[0].set_xlabel(x_label)
         font = {"family": self.axes[0].title.get_fontfamily()}
         self.axes[0].legend(handles=[self._line, self._middle], loc="best", prop=font)
 
