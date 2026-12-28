@@ -11,7 +11,7 @@ without changing them. They move into the core once they are proven.
 
 1. `pip install -r requirements.txt`, then `datman setup` once on this computer (the data folders on
    this computer and on the network drive). `datman.toml` fixes the project name.
-2. Stage: install Thorlabs Kinesis (64-bit), and close its GUI before connecting. Zero the channels in Kinesis after powering up the BPC303. Closing the stage in the notebook ramps its voltages to zero.
+2. Stage: install Thorlabs Kinesis (64-bit), and close its GUI before connecting. Closing the stage in the notebook ramps its voltages to zero and zeroes the position sensors, which takes about 25 s: 0 µm is then at 0 V, the centre of 10 µm at about 40 V, and the whole 0–20 µm within the 75 V of the piezos. The controller forgets the zero when it is switched off, so connecting zeroes as well in that case.
 3. Lock-in: install LabOne and keep its data server running.
 4. Camera: use ThorCam on its own; the program does not control the camera.
 

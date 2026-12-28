@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import datman as dm
 import numpy as np
@@ -33,8 +34,22 @@ class LockInSettingsTest(unittest.TestCase):
 class FakeChannel:
     """Records the commands that a BPC303 channel receives."""
 
-    def __init__(self, volts: float) -> None:
+    DeviceID = "71000001-1"
+
+    def __init__(self, volts: float, zeroed: bool = True) -> None:
         self.volts, self.log = volts, []
+        self.zeroed, self.zeroing_looks, self.position = zeroed, 0, 0.0
+
+    @property
+    def Status(self) -> SimpleNamespace:
+        """The zeroing routine shows in two status reports, then the sensor is zeroed."""
+        zeroing = self.zeroing_looks > 0
+        self.zeroing_looks -= zeroing
+        return SimpleNamespace(IsZeroing=zeroing, IsZeroed=self.zeroed and not zeroing)
+
+    def SetZero(self) -> None:
+        self.log.append("zero")
+        self.zeroed, self.zeroing_looks = True, 2
 
     def GetOutputVoltage(self) -> float:
         return self.volts
@@ -46,11 +61,26 @@ class FakeChannel:
     def SetPositionControlMode(self, mode: str) -> None:
         self.log.append(mode)
 
+    def GetPosition(self) -> float:
+        return self.position
+
+    def SetPosition(self, position: float) -> None:
+        self.position = position
+
+    def GetMaxTravel(self) -> float:
+        return 20.0
+
     def DisableDevice(self) -> None:
         self.log.append("off")
 
-    def StopPolling(self) -> None:
+    def IsSettingsInitialized(self) -> bool:
+        return True
+
+    def StartPolling(self, _: int) -> None:
         pass
+
+    EnableDevice = StopPolling = lambda self: None
+    GetPiezoConfiguration = StartPolling
 
 
 def fake_stage(*volts: float) -> PiezoStage:
@@ -62,23 +92,62 @@ def fake_stage(*volts: float) -> PiezoStage:
 
 
 class StageCloseTest(unittest.TestCase):
-    def test_close_ramps_voltages_to_zero(self) -> None:
+    def test_close_ramps_down_zeroes_the_sensors_and_switches_off(self) -> None:
         stage = fake_stage(73.0, 0.0, 30.0)
         channels = stage._channels
         stage.close()
         for channel, start in zip(channels, (73.0, 0.0, 30.0)):
             self.assertEqual(channel.log[0], "open loop")
-            self.assertEqual(channel.log[-2:], [0.0, "off"])
-            ramp = [start, *channel.log[1:-1]]
+            self.assertEqual(channel.log[-3:], [0.0, "zero", "off"])
+            ramp = [start, *channel.log[1:-2]]
             self.assertTrue(all(0 <= a - b <= RAMP_STEP_V + 1e-9 for a, b in zip(ramp, ramp[1:])))
         self.assertEqual((stage._channels, stage._device), ([], None))
 
-    def test_close_disconnects_even_if_zeroing_fails(self) -> None:
+    def test_close_disconnects_even_if_a_voltage_stays(self) -> None:
         stage = fake_stage(50.0)
-        stage._channels[0].SetOutputVoltage = lambda _: None  # the voltage stays at 50 V
+        channel = stage._channels[0]
+        channel.SetOutputVoltage = lambda _: None  # the voltage stays at 50 V
         with self.assertRaises(RuntimeError):
             stage.close()
+        self.assertEqual(channel.log[-2:], ["zero", "off"])
         self.assertEqual((stage._channels, stage._device), ([], None))
+
+    def test_close_switches_off_even_if_the_zeroing_does_not_start(self) -> None:
+        stage = fake_stage(50.0)
+        channel = stage._channels[0]
+        channel.SetZero = lambda: None
+        with mock.patch("instruments.stage.ZERO_TIMEOUT_S", 0.1), self.assertRaises(TimeoutError):
+            stage.close()
+        self.assertEqual(channel.log[-2:], [0.0, "off"])
+        self.assertEqual((stage._channels, stage._device), ([], None))
+
+
+class StageOpenTest(unittest.TestCase):
+    def open(self, zeroed: bool) -> list[FakeChannel]:
+        """What the three channels are told when a stage is opened."""
+        channels = [FakeChannel(0.0, zeroed) for _ in range(3)]
+        device = SimpleNamespace(Connect=lambda _: None, GetChannel=lambda n: channels[n - 1], Disconnect=lambda _: None)
+        api = SimpleNamespace(
+            Decimal=float,
+            OpenLoop="open loop",
+            CloseLoop="closed loop",
+            BenchtopPiezo=SimpleNamespace(CreateBenchtopPiezo=lambda _: device),
+        )
+        with (
+            mock.patch("instruments.stage._load_kinesis", lambda _: api),
+            mock.patch("instruments.stage._select_serial", lambda *_: "71000001"),
+            mock.patch("instruments.stage.time.sleep"),
+        ):
+            PiezoStage()
+        return channels
+
+    def test_opening_zeroes_sensors_that_the_controller_has_forgotten(self) -> None:
+        for channel in self.open(zeroed=False):
+            self.assertEqual(channel.log, ["open loop", 0.0, "zero", "closed loop"])
+
+    def test_opening_leaves_zeroed_sensors_alone(self) -> None:
+        for channel in self.open(zeroed=True):
+            self.assertEqual(channel.log, ["closed loop"])
 
 
 class AlignmentTest(unittest.TestCase):

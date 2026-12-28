@@ -14,6 +14,7 @@ THORLABS_USB_ID = r"USB\VID_0403&PID_FAF0"  # shared by all Thorlabs motion cont
 POLL_INTERVAL_S = 0.05
 RAMP_STEP_V = 5.0  # largest voltage step when ramping down on close
 ZERO_TOLERANCE_V = 0.5
+ZERO_TIMEOUT_S = 60.0  # the controller's zeroing routine takes about 25 s
 
 Axis = Literal["x", "y", "z"]
 
@@ -51,8 +52,11 @@ def center(stage: Stage) -> None:
 class PiezoStage:
     """BPC303 in closed loop, with channels 1, 2, 3 mapped to x, y, z.
 
-    Opening holds the current position. Closing ramps the voltages to zero and
-    switches the channels off, so the stage retracts and the alignment is lost.
+    Opening holds the current position. Closing ramps the voltages to zero, zeroes
+    the position sensors and switches the channels off, so the stage retracts and the
+    alignment is lost. A zeroed sensor reads 0 um at 0 V, which puts the whole travel
+    within the 75 V of the piezos. The controller forgets the zero when it is switched
+    off, so opening zeroes as well if that has happened.
     """
 
     def __init__(
@@ -76,6 +80,8 @@ class PiezoStage:
             self.travel = Position(*(_to_float(c.GetMaxTravel()) for c in self._channels))
             if min(self.travel) <= 0:
                 raise ConnectionError(f"No closed-loop travel reported: {self.travel}")
+            if not all(c.Status.IsZeroed for c in self._channels):
+                self._zero()
             self._close_loop()
         except Exception:
             self.close()
@@ -101,7 +107,7 @@ class PiezoStage:
 
     def close(self) -> None:
         try:
-            self._zero_voltages()
+            self._power_down()
         finally:
             for channel in self._channels:
                 channel.StopPolling()
@@ -110,13 +116,24 @@ class PiezoStage:
                 self._device.Disconnect(True)
                 self._device = None
 
-    def _zero_voltages(self) -> None:
-        """Ramp down in open loop, then remove power from the actuators.
-
-        Not SetZero: that also redefines the zero of the position sensor.
-        """
+    def _power_down(self) -> None:
+        """Zero the stage, then remove power from the actuators."""
         if not self._channels:
             return
+        try:
+            self._zero()
+        finally:
+            left = [_to_float(c.GetOutputVoltage()) for c in self._channels]
+            for channel in self._channels:
+                channel.DisableDevice()
+        if max(abs(v) for v in left) > ZERO_TOLERANCE_V:
+            raise RuntimeError(f"Piezo voltages were {left} V before the channels were switched off")
+
+    def _zero(self) -> None:
+        """Ramp the voltages down in open loop, then let the controller zero the position sensors.
+
+        Its routine makes the reading at 0 V the new 0 um, and would drop the voltages at once.
+        """
         start = [_to_float(c.GetOutputVoltage()) for c in self._channels]
         for channel in self._channels:
             channel.SetPositionControlMode(self._api.OpenLoop)
@@ -125,12 +142,14 @@ class PiezoStage:
             for channel, volts in zip(self._channels, start):
                 channel.SetOutputVoltage(self._api.Decimal(volts * step / steps))
             time.sleep(POLL_INTERVAL_S)
-        time.sleep(2 * POLL_INTERVAL_S)  # let the polled voltage refresh
-        left = [_to_float(c.GetOutputVoltage()) for c in self._channels]
         for channel in self._channels:
-            channel.DisableDevice()
-        if max(abs(v) for v in left) > ZERO_TOLERANCE_V:
-            raise RuntimeError(f"Piezo voltages were {left} V before the channels were switched off")
+            channel.SetZero()
+        deadline = time.monotonic() + ZERO_TIMEOUT_S
+        for running in (True, False):  # the routine starts, then ends
+            while any(bool(c.Status.IsZeroing) != running for c in self._channels):
+                if time.monotonic() > deadline:
+                    raise TimeoutError("The controller did not finish zeroing the position sensors")
+                time.sleep(POLL_INTERVAL_S)
 
     def _open_channel(self, number: int) -> Any:
         channel = self._device.GetChannel(number)
