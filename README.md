@@ -1,7 +1,8 @@
 # Photonic crystal cavity scan
 
 Aligns a photonic crystal cavity with a piezo stage, then records its spectrum with a tunable
-laser and a lock-in amplifier. Open `manual_scan.ipynb` and run it from top to bottom. Set
+laser and a lock-in amplifier. Open `manual_scan.ipynb` and run it from top to bottom, or
+`manual_scan_dither.ipynb` for a scan without the fringes of the stray beam. Set
 `SIMULATE = True` in the Connect cell to try it without the hardware.
 
 New methods are tried in a module and a dated notebook of their own, which use the core modules
@@ -20,6 +21,7 @@ without changing them. They move into the core once they are proven.
 | File | Purpose |
 |---|---|
 | `manual_scan.ipynb` | The standard workflow: connect, align, manual scan |
+| `manual_scan_dither.ipynb` | The same with chip z shaken by ±0.57 µm at 18 Hz (`dither.py`), which averages away the fringes of the stray beam |
 | `instruments/stage.py` | BPC303 + MAX311D |
 | `instruments/lockin.py` | MFLI |
 | `instruments/simulated.py` | Simulated version of every instrument |
