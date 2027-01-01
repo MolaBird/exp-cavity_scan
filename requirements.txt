@@ -6,3 +6,5 @@ matplotlib
 datman @ git+https://github.com/MolaBird/tool-datman.git  # data storage; `datman update` updates it
 zhinst      # Zurich Instruments LabOne API
 pythonnet   # .NET integration for Thorlabs motion control
+pillow      # images: the reference of the image alignment, screenshots
+# thorlabs_tsi_sdk (camera, for image_alignment.py) is not on PyPI: see README.md

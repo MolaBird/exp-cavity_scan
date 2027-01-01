@@ -14,7 +14,11 @@ without changing them. They move into the core once they are proven.
    this computer and on the network drive). `datman.toml` fixes the project name.
 2. Stage: install Thorlabs Kinesis (64-bit), and close its GUI before connecting. Closing the stage in the notebook ramps its voltages to zero and zeroes the position sensors, which takes about 25 s: 0 µm is then at 0 V, the centre of 10 µm at about 40 V, and the whole 0–20 µm within the 75 V of the piezos. The controller forgets the zero when it is switched off, so connecting zeroes as well in that case.
 3. Lock-in: install LabOne and keep its data server running.
-4. Camera: use ThorCam on its own; the program does not control the camera.
+4. Camera: use ThorCam on its own to look at the chip. Only the alignment to a reference image
+   (`image_alignment.py`) opens the camera, and ThorCam must not hold it meanwhile. It needs the
+   Python SDK that comes with ThorCam: in
+   `C:\Program Files\Thorlabs\Scientific Imaging\Scientific Camera Support\Scientific_Camera_Interfaces.zip`,
+   extract `SDK\Python Toolkit\thorlabs_tsi_camera_python_sdk_package.zip` and `pip install` that file.
 
 ## Files
 
@@ -42,6 +46,8 @@ In test:
 | `fringes.py` | Contrast of the fringes in manual scans; the manual scan at three heights, whose entries keep R of each height in `r_minus`, `r_center`, `r_plus` and the 1:2:1 average in `x`, `y`, `r` |
 | `dither.py` | Chip z shaken by ±0.57 µm at 18 Hz by the piezo controller's own waveform in closed loop, so that the fringes average away: the manual scan with it, shaken from its first point until Finish (the dither is in `scan.dither` of the entry), a check of the sine, and the scan along chip z that shows the fringes plain and shaken (`z_scan.csv`). The controller reports only 15% of a motion at 18 Hz, and its voltage only up to 75 V |
 | `continuous_scan.py` | The dithered manual scan without clicks: a point every `average_time_s`, back to back, while the laser current is turned by hand. The stop button of the cell pauses it, running the cell again goes on, and Finish seals the run (`scan.continuous` of the entry counts the points read this way). Refuses a lock-in filter that delays the signal by more than a quarter of a point |
+| `image_alignment.py` | Alignment of a device that gives no signal, such as a high-Q cavity off resonance: `take_reference` keeps the camera image of an aligned waveguide device, and `align_to_image` walks the chip axes as `alignment.py` does, until the camera image matches that reference best. It walks twice, with blurred images and then sharp ones |
+| `instruments/camera.py` | CS165MU, opened only for those two calls |
 
 ## Data
 
