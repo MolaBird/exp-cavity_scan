@@ -9,6 +9,7 @@ from typing import Any, Protocol
 import numpy as np
 
 THORCAM_DIR = r"C:\Program Files\Thorlabs\Scientific Imaging\ThorCam"
+TRIGGER_ATTEMPTS = 3  # about one trigger in a thousand gives no frame; the next one does
 
 
 class Camera(Protocol):
@@ -59,14 +60,15 @@ class ThorCamera:
     @exposure_ms.setter
     def exposure_ms(self, value: float) -> None:
         self._camera.exposure_time_us = round(value * 1000)
-        self._camera.image_poll_timeout_ms = round(value) + 1000
+        self._camera.image_poll_timeout_ms = round(value) + 500
 
     def snapshot(self) -> np.ndarray:
-        self._camera.issue_software_trigger()
-        frame = self._camera.get_pending_frame_or_null()
-        if frame is None:
-            raise TimeoutError("No frame received from the camera")
-        return np.copy(frame.image_buffer)  # the SDK reuses its buffer
+        for _ in range(TRIGGER_ATTEMPTS):
+            self._camera.issue_software_trigger()
+            frame = self._camera.get_pending_frame_or_null()
+            if frame is not None:
+                return np.copy(frame.image_buffer)  # the SDK reuses its buffer
+        raise TimeoutError(f"No frame received from the camera for {TRIGGER_ATTEMPTS} triggers")
 
     def describe(self) -> dict[str, Any]:
         return {"model": "CS165MU", "id": self.serial, "simulated": False}
