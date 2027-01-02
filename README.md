@@ -25,7 +25,7 @@ without changing them. They move into the core once they are proven.
 | File | Purpose |
 |---|---|
 | `manual_scan.ipynb` | The standard workflow: connect, align, manual scan |
-| `manual_scan_dither.ipynb` | The same with chip z shaken by ±0.57 µm at 18 Hz (`dither.py`), which averages away the fringes of the stray beam; also the continuous scan (`continuous_scan.py`) |
+| `manual_scan_dither.ipynb` | The same with chip z shaken by ±0.57 µm at 18 Hz (`dither.py`), which averages away the fringes of the stray beam; also the continuous scan (`continuous_scan.py`) and, for a device that gives no signal, the alignment to a reference image (`image_alignment.py`) |
 | `instruments/stage.py` | BPC303 + MAX311D |
 | `instruments/lockin.py` | MFLI |
 | `instruments/simulated.py` | Simulated version of every instrument |
@@ -43,7 +43,7 @@ In test:
 | File | Purpose |
 |---|---|
 | `2026-12-27_fringes.ipynb` | Fringes with and without polarizer, read at three heights, and with the dither |
-| `2027-01-01_image_alignment.ipynb` | Alignment to a reference image, and its check against the signal on a device that gives one |
+| `2027-01-01_image_alignment.ipynb` | Alignment to a reference image on its own, and its check against the signal on a device that gives one. For a scan, its cells are in `manual_scan_dither.ipynb` |
 | `fringes.py` | Contrast of the fringes in manual scans; the manual scan at three heights, whose entries keep R of each height in `r_minus`, `r_center`, `r_plus` and the 1:2:1 average in `x`, `y`, `r` |
 | `dither.py` | Chip z shaken by ±0.57 µm at 18 Hz by the piezo controller's own waveform in closed loop, so that the fringes average away: the manual scan with it, shaken from its first point until Finish (the dither is in `scan.dither` of the entry), a check of the sine, and the scan along chip z that shows the fringes plain and shaken (`z_scan.csv`). The controller reports only 15% of a motion at 18 Hz, and its voltage only up to 75 V |
 | `continuous_scan.py` | The dithered manual scan without clicks: a point every `average_time_s`, back to back, while the laser current is turned by hand. The stop button of the cell pauses it, running the cell again goes on, and Finish seals the run (`scan.continuous` of the entry counts the points read this way). Refuses a lock-in filter that delays the signal by more than a quarter of a point |
